@@ -1,0 +1,10 @@
+{
+  "name": "fetchbase",
+  "version": "0.0.1",
+  "license": "MIT",
+  "type": "module",
+  "packageManager": "bun@1.5.0",
+  "devDependencies": {
+    "@types/bun": "1.5.0"
+  }
+}
