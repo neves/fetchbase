@@ -10,7 +10,7 @@ tested binary and its SHA-256 entry move into the output set.
 The manual [Native compatibility workflow](../.github/workflows/native-check.yml)
 runs coverage and package checks on Linux before allowing any build. Each
 native job checks the actual OS and CPU, builds both variants, and tests
-the final executable with no runtime on PATH. The workflow retains tested binaries and checksums as build artifacts.
+the final executable with no runtime on PATH. Manual runs retain tested binaries as artifacts. On version tags, each successful matrix job publishes its binary and matching .sha256 file immediately. The first successful upload makes the draft public. The combined checksums.txt follows when all six jobs pass.
 
 Bun 1.5.0 AOT cannot cross-compile. The six candidate targets below need
 independent native checks. A missing runner or toolchain is an unverified

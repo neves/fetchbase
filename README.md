@@ -26,7 +26,7 @@ of the pipe. No administrator privileges are required.
 ## Windows
 
 Download the matching `fetchbase-windows-x64.exe` or `fetchbase-windows-arm64.exe`
-and `checksums.txt` from [GitHub Releases](https://github.com/neves/fetchbase/releases/latest).
+and its matching `.exe.sha256` file from [GitHub Releases](https://github.com/neves/fetchbase/releases/latest).
 Use `Get-FileHash -Algorithm SHA256` to check the executable against its entry.
 If it matches, rename it to `fetchbase.exe` and move it to a directory on PATH.
 

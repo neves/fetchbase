@@ -13,7 +13,6 @@ while [ "$#" -gt 0 ]; do
     shift
 done
 cp "$HOME/$file" "$output"
-if [ "$file" = checksums.txt ]; then printf 200; fi
 CURL
 chmod +x "$root/curl"
 for os in Linux Darwin; do
@@ -25,7 +24,7 @@ for os in Linux Darwin; do
         name=$(echo "$os" | tr '[:upper:]' '[:lower:]')
         asset=fetchbase-$name-$(echo "$cpu" | sed s/x86_64/x64/)
         printf '#!/bin/sh\necho "%s"\n' "$asset" > "$root/$asset"
-        (cd "$root" && sha256sum "$asset" > checksums.txt)
+        (cd "$root" && sha256sum "$asset" > "$asset.sha256")
         sh < install.sh
         [ "$("$HOME/.local/bin/fetchbase" --version)" = "$asset" ]
         echo tampered >> "$root/$asset"
