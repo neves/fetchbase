@@ -1,0 +1,246 @@
+# Fetchbase 0.0.1
+
+This specification covers the first release. Only the v2.0 roadmap is deferred.
+
+## Installation and execution
+
+The planned public commands are `bun install -g fetchbase` and `bunx fetchbase`. The latter uses Bun’s cache without requiring a global installation. Use only Bun APIs and no third-party runtime libraries. Node.js compatibility is out of scope. npm is acceptable only if it directly executes the native binary.
+
+Use English for code, comments, documentation, CLI output and commits. License the project under MIT.
+
+### Standalone installation
+
+Starting with v0.0.1, download the executable for your operating system and CPU from [GitHub Releases](https://github.com/neves/fetchbase/releases). No package manager, Bun or Node.js installation is required.
+
+1. Compare the file's SHA-256 digest against the checksum published with the same release. Use `sha256sum FILE` on Linux, `shasum -a 256 FILE` on macOS or `Get-FileHash FILE -Algorithm SHA256` in PowerShell. Stop if the values differ.
+2. On Linux or macOS, rename the file to `fetchbase`, run `chmod +x fetchbase` and verify with `./fetchbase --version`. On Windows, rename it to `fetchbase.exe` and run `.\fetchbase.exe --version` in PowerShell.
+3. To run it from any directory, move the executable into a directory on your PATH.
+
+### Standalone installers and upgrades
+
+Planned Linux and macOS installer:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/neves/fetchbase/main/install.sh | sh
+```
+
+Planned Windows installer:
+
+```powershell
+irm https://raw.githubusercontent.com/neves/fetchbase/main/install.ps1 | iex
+```
+
+Both installers detect the OS and CPU, select the corresponding release asset, verify its SHA-256 digest and install it for the current user without administrator privileges.
+
+For standalone installations, `fetchbase --upgrade` explicitly checks GitHub Releases for a newer version. Verify the downloaded binary against the checksum from the same release before replacing the installed executable. Leave the current executable intact on verification failure. Never check for updates during normal execution.
+
+## Usage
+
+```sh
+fetchbase https://example.com
+fetchbase 'https://viacep.com.br/ws/{}/json/' 01001000 02002000
+fetchbase 'https://viacep.com.br/ws/{}/json/' < ceps.txt
+fetchbase --parallel 5 --rps 10 --delay 200 < urls.txt
+fetchbase --dry-run 'https://viacep.com.br/ws/{}/json/' 01001000
+```
+
+With no arguments and an interactive stdin, show help without creating files or making requests. Otherwise read inputs from arguments or stream one input per line from stdin. Trim surrounding whitespace and ignore empty inputs.
+
+Each input is a complete URL or a value substituted for `{}` in the URL, headers or body. The URL can be fixed when only headers or the body contain placeholders. Apply `encodeURIComponent` to URL substitutions and JSON string escaping to substitutions inside JSON strings.
+
+Use the trimmed input before substitution as the primary key. Schedule each key only once per run, even with `--overwrite`. Retries belong to the same scheduled input. Different URL templates share the same key space in a database. Use separate output names such as `-o viacep` and `-o brasilapi` to store independent results for the same input.
+
+Default to GET. Supplying a body with `-d` implies POST unless `-X` specifies a method. Use `-H` for headers.
+
+Write results to `fetchbase.sqlite`, progress to `fetchbase.json` and errors to `fetchbase.errors.jsonl` in the current directory. Change the shared base name with `-o`. Skip definitive results by default. Replace them with `--overwrite`.
+
+| Option | Alias |
+| --- | --- |
+| `--output` | `-o` |
+| `--parallel` | `-p` |
+| `--rps` | `-r` |
+| `--delay` | `-D` |
+| `--overwrite` | `-f` |
+| `--header` | `-H` |
+| `--data` | `-d` |
+| `--method` | `-X` |
+| `--dry-run` | `-n` |
+| `--help` | `-h` |
+| `--version` | `-v` |
+| `--upgrade` | — |
+| `--config` | `-c` |
+| `--persist` | — |
+
+## Configuration
+
+Load an optional `fetchbase.toml` from the current directory using Bun's native TOML parser. Select a different file with `-c PATH`. For every setting, explicit command-line arguments, including URLs, take precedence over TOML values. Use built-in defaults for remaining settings.
+
+```toml
+url = "https://viacep.com.br/ws/{}/json/"
+output = "viacep"
+parallel = 10
+rps = 20
+delay = 100
+overwrite = false
+
+[headers]
+Accept = "application/json"
+```
+
+Support environment variable references such as `Authorization = "Bearer ${API_TOKEN}"` in TOML. Persist only credential references. Never write resolved secrets to stored configuration, results, logs or previews.
+
+Validate arguments and configuration before starting a run. Reject unknown options, unknown configuration keys and invalid values immediately with an explanatory message. This validation is separate from operational retries.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Successful completion, including recorded HTTP errors |
+| 1 | Unrecoverable internal error |
+| 2 | Invalid arguments or configuration |
+| 3 | Database already in use by another writer |
+| 130 | Manual interruption |
+
+## Scheduling
+
+Apply all three limits together, including on retries.
+
+| Option | Default | Behavior |
+| --- | --- | --- |
+| `--parallel N` | 1 | Allow up to N simultaneous requests. |
+| `--rps N` | Unlimited | Space starts globally by at least 1000/N ms. |
+| `--delay M` | 0 | Each worker waits M ms after its request finishes. |
+
+With `-p 5 -r 10 -D 200`, starts are at least 100 ms apart. Each worker waits 200 ms after its response while the others can continue.
+
+## Dry run
+
+Print planned requests in HTTP format with credentials redacted. Send no traffic, including public IP lookups. Write neither SQLite data nor progress files. With `--dry-run[=ms]`, each simulated request occupies a worker for a random duration between 50% and 150% of the base time. The default is 1000 ms (500–1500 ms). Zero makes simulated requests instantaneous. All scheduling limits apply, with worker delay starting after simulation.
+
+## HTTP and recovery
+
+Accept only HTTP and HTTPS URLs. Log malformed URLs and unsupported schemes as permanent input errors, skip retries and continue with other inputs.
+
+Accept gzip, deflate and Brotli. Store the decompressed body and apply the hybrid storage rules to those bytes. Buffer at most 8 MiB of body data per response in memory. Spill larger responses to temporary files and avoid loading the full body back into memory during persistence.
+
+Follow redirects and rotate through dozens of User-Agent profiles. Look up the public IP at startup and every five minutes. On lookup failure, store NULL and continue.
+
+Use Retry-After, RateLimit-* and X-RateLimit-* headers to slow down before exhausting the quota. On 429 or 503, pause only the affected origin for 60 seconds or the server's requested wait, whichever is longer. Send a single probe, repeat the wait if still blocked and resume concurrency on success.
+
+Limit each attempt to 15 seconds. Retry DNS failures, timeouts, connection failures and other 5xx responses every 60 seconds indefinitely. Release the worker while waiting. Schedule new inputs and due retries fairly. Other 4xx responses are definitive, including 403 and 404.
+
+Append one JSON line for every HTTP status of 400 or higher and every network error, including retries. Record timestamp, key, status, duration in ms, attempt number and error message. Persist the latest HTTP response even on error. Without a response, store NULL status and an error message. Retry transient failures on restart.
+
+Operational failures must not terminate the process. Retry failed local operations every minute. On write failure, retain the response in a bounded memory queue and retry only the write.
+
+On the first Ctrl+C, stop dispatching, cancel retry waits, let active requests finish, flush results and write the final interrupted status. A second Ctrl+C forces immediate exit.
+
+## Restart recovery
+
+Automatic startup is off by default. With `--persist`, stream all inputs into a durable SQLite queue before sending the first request. Once import completes, the run can resume after reboot without the original stdin. A pipe cannot recover unread input after a reboot during import.
+
+Register the run with systemd on Linux, launchd on macOS or Task Scheduler on Windows. Prefer user services. Start before login where supported and authorized. Retain the registration across unexpected failures, shutdowns and reboots. Remove it on completion or deliberate Ctrl+C interruption.
+
+For every run using SQLite, acquire an exclusive OS-managed lock for the database before processing. Reject concurrent Fetchbase writers for the same database. The OS must release the lock when the process exits.
+
+Store the effective run configuration in SQLite, keeping credential references separate from secret values. Later TOML edits must not change a resumed run. Mark the import incomplete until all inputs have been committed. If interrupted during import, accept the original list again and skip already imported keys. Never treat a partial import as a complete list.
+
+After successful import, hand the run to the background service and return control of the terminal to the caller. The service owns the writer lock during collection.
+
+On restart, requeue in-flight idempotent requests. For non-idempotent requests such as POST and PATCH, mark the outcome as uncertain and require an explicit decision before replay. Apply the same protection to timeouts and connection losses when the request may already have been sent. This rule overrides automatic retries. Continue processing unrelated inputs. An uncertain outcome is a per-input condition, not a reason to stop the whole run.
+
+If a required credential is missing after restart, enter `waiting`, log only the variable name and check again every 60 seconds. Resume when it becomes available. A running process cannot see changes to its parent shell environment. Recovery must reload the service environment or restart the worker with updated credentials.
+
+### Managing persistent runs
+
+```sh
+fetchbase status
+fetchbase status -o viacep
+fetchbase status --watch
+fetchbase stop
+fetchbase resume
+fetchbase resume --retry-uncertain
+fetchbase resume --skip-uncertain
+```
+
+Use `-o` to select a custom database for any management command. `status` reads progress without taking the writer lock. With `--watch`, refresh the fixed-width terminal display every second. Ctrl+C exits only the viewer.
+
+`stop` gracefully stops the service and disables automatic startup while preserving its queue and configuration. `resume` re-enables automatic startup and continues the saved queue in the background without requiring the original input after a completed import.
+
+Use `resume --retry-uncertain` to explicitly requeue uncertain inputs or `resume --skip-uncertain` to skip them without resending. Reject both flags together. Plain `resume` preserves unresolved entries and continues other work. Keep unresolved entries visible in status and exclude them from completed results until resolved.
+
+## Progress
+
+Refresh a single stderr line every second. Reserve stdout for data and dry runs. Use fixed widths except for the final column.
+
+```text
+DATE/TIME            ELAPSED      PROGRESS    REQ/S     AVG   RETRY        ETA  COMPLETED/TOTAL
+2026-12-27 15:30:00  01:10:00        42.00%     9.8   320ms      45   01:38:38  42000/100000
+```
+
+Update JSON every second and at shutdown. States are `importing`, `running`, `waiting`, `paused`, `interrupted` and `completed`. Use `importing` while loading persistent inputs and `paused` after a requested stop.
+
+When only delayed retries remain, stay in `waiting` and display a countdown to the next attempt in the terminal. Do not mark the run complete while retries remain.
+
+```json
+{
+  "status": "running",
+  "total": 100000,
+  "completed": 42000,
+  "percentage": 42,
+  "skipped": 1000,
+  "pending": 57950,
+  "retrying": 45,
+  "active": 5,
+  "rps": 9.8,
+  "min_duration_ms": 80,
+  "avg_duration_ms": 320,
+  "max_duration_ms": 920,
+  "elapsed_seconds": 4200,
+  "elapsed_human": "1h 10m 0s",
+  "eta_seconds": 5918,
+  "eta_human": "1h 38m 38s"
+}
+```
+
+Calculate `percentage` as `100 * completed / total`. While stdin has an unknown total, set total, percentage and both ETA fields to null. Completed includes skipped entries. Do not count them twice.
+
+## SQLite
+
+Stream stdin and persist the retry queue in SQLite for bounded memory and recovery after restart. Use one writer and reuse prepared statements. Commit every 100 records or one second, whichever comes first. Flush pending records on graceful shutdown. Measure throughput and memory under representative workloads.
+
+Use `journal_mode=WAL`, `synchronous=NORMAL`, `temp_store=MEMORY`, `cache_size=-65536` (64 MiB) and `mmap_size=268435456` (256 MiB). Power loss can discard recent transactions.
+
+Store the original key, method, full requested URL, final URL, final status, duration in ms, request timestamp, public IP, request and final response headers as separate JSON dictionaries, and both bodies. Redact Authorization, Cookie and Set-Cookie by default in storage, logs and previews. Use Unix milliseconds in SQLite and ISO 8601 UTC in JSON and JSONL.
+
+Declare `request_body` and `response_body` as BLOB in a non-STRICT table. Evaluate each body's Content-Type independently, ignoring case and media type parameters. For `text/*`, `application/json` and `application/xml`, bind TEXT only if UTF-8 decoding is valid and re-encoding reproduces the original bytes exactly. Otherwise bind the original bytes as BLOB, including binary, unknown and missing media types. Preserve the original JSON serialization.
+
+```sql
+SELECT key, response_body ->> '$.logradouro' AS logradouro
+FROM requests
+WHERE typeof(response_body) = 'text' AND json_valid(response_body);
+```
+
+## Releases
+
+Start at `0.0.1`. Increment only the patch until the maintainer explicitly requests a minor release. Roadmap entries do not authorize version bumps.
+
+Require 100% line, function and branch coverage before distribution builds. Use deterministic tests with local HTTP servers, temporary SQLite databases and simulated clocks.
+
+Use Bun 1.5.0 with `bun build --compile --aot --trim` to minimize standalone executable size. Both AOT and trim are experimental. Trigger GitHub Actions on `v*` tags. Test each final executable and publish binaries and SHA-256 checksums on GitHub Releases for Linux, macOS and Windows on x64 and ARM64 where Bun AOT supports them.
+
+Keep asset names independent of version so that `https://github.com/neves/fetchbase/releases/latest/download/<asset>` remains stable. Publish only supported builds and list their SHA-256 digests in `checksums.txt`.
+
+```text
+fetchbase-linux-x64
+fetchbase-linux-arm64
+fetchbase-darwin-x64
+fetchbase-darwin-arm64
+fetchbase-windows-x64.exe
+fetchbase-windows-arm64.exe
+checksums.txt
+```
+
+## v2.0
+
+Continuously back up SQLite to S3 for cross-machine recovery. Optimize storage once representative measurements from real runs are available.
