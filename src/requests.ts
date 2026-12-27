@@ -14,7 +14,7 @@ const agents = Array.from({ length: 16 }, (_, i) =>
 ).flat();
 let next = 0;
 
-const sensitive = new Set([
+export const sensitive = new Set([
   "authorization",
   "proxy-authorization",
   "cookie",
