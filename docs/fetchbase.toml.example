@@ -1,0 +1,33 @@
+# Optional request URL. Leave unset to provide a URL on the command line or
+# read complete URLs from inputs.
+# url = ""
+
+# Base name for the SQLite database, progress JSON and error log.
+output = "fetchbase"
+
+# HTTP method. A configured data body defaults this to POST.
+method = "GET"
+
+# Optional request body; unset by default.
+# data = ""
+
+# Maximum simultaneous requests.
+parallel = 1
+
+# Minimum delay after a worker finishes, in milliseconds.
+delay = 0
+
+# Global request starts per second. Unset means unlimited.
+# rps = 10
+
+# Preview without sending requests. Unset means disabled.
+# dry-run = 1000
+
+# Import inputs and continue the collection in the background.
+persist = false
+
+# Replace definitive results already stored for an input.
+overwrite = false
+
+# No additional headers by default.
+[headers]

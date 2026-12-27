@@ -14,31 +14,29 @@ export function registration(output: string, entry = Bun.main) {
   return service(output, command);
 }
 
-export async function persist(settings: Settings, args: string[]) {
+export async function persist(
+  settings: Settings,
+  args: string[],
+  stdin: AsyncIterable<string> | Iterable<string>,
+) {
   const output = resolve(settings.output);
   {
     using writer = openDatabase(output + ".sqlite");
     const progress = new Progress();
     report(output, progress, "importing");
-    await importRun(
-      writer.db,
-      { ...settings, output },
-      args,
-      console,
-      (key) => {
-        appendFileSync(
-          output + ".errors.jsonl",
-          JSON.stringify({
-            key,
-            timestamp: new Date().toISOString(),
-            duration_ms: 0,
-            status: null,
-            attempt: 0,
-            error: "Invalid HTTP URL",
-          }) + "\n",
-        );
-      },
-    );
+    await importRun(writer.db, { ...settings, output }, args, stdin, (key) => {
+      appendFileSync(
+        output + ".errors.jsonl",
+        JSON.stringify({
+          key,
+          timestamp: new Date().toISOString(),
+          duration_ms: 0,
+          status: null,
+          attempt: 0,
+          error: "Invalid HTTP URL",
+        }) + "\n",
+      );
+    });
   }
   await registration(output).install();
 }

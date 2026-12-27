@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import type { Arguments } from "./arguments.ts";
 import { loadSettings } from "./config.ts";
 import { registration } from "./background.ts";
@@ -24,7 +24,7 @@ async function show(base: string, watch: boolean) {
     const snapshot = await Bun.file(base + ".json").json();
     process.stderr.write(
       "\r" +
-        line(snapshot) +
+        line(snapshot, statSync(base + ".sqlite").size) +
         " " +
         snapshot.status +
         " uncertain " +

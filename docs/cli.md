@@ -1,4 +1,4 @@
-# Fetchbase 0.0.1
+# Fetchbase 0.0.2
 
 This specification covers the first release. Only the v2.0 roadmap is deferred.
 
@@ -10,7 +10,7 @@ Use English for code, comments, documentation, CLI output and commits. License t
 
 ### Standalone installation
 
-Starting with v0.0.1, download the executable for your operating system and CPU from [GitHub Releases](https://github.com/neves/fetchbase/releases). No package manager, Bun or Node.js installation is required.
+Download the executable for your operating system and CPU from [GitHub Releases](https://github.com/neves/fetchbase/releases). No package manager, Bun or Node.js installation is required.
 
 1. Compare the file's SHA-256 digest against the checksum published with the same release. Use `sha256sum FILE` on Linux, `shasum -a 256 FILE` on macOS or `Get-FileHash FILE -Algorithm SHA256` in PowerShell. Stop if the values differ.
 2. On Linux or macOS, rename the file to `fetchbase`, run `chmod +x fetchbase` and verify with `./fetchbase --version`. On Windows, rename it to `fetchbase.exe` and run `.\fetchbase.exe --version` in PowerShell.
@@ -44,7 +44,7 @@ fetchbase --parallel 5 --rps 10 --delay 200 < urls.txt
 fetchbase --dry-run 'https://viacep.com.br/ws/{}/json/' 01001000
 ```
 
-With no arguments and an interactive stdin, show help without creating files or making requests. Otherwise read inputs from arguments or stream one input per line from stdin. Trim surrounding whitespace and ignore empty inputs.
+With no arguments and an interactive stdin, show help without creating files or making requests. Otherwise read inputs from positional arguments, a file selected with `-i FILE`, or stdin. `--input` reads one input per line, takes precedence over stdin, and cannot be combined with positional values. A URL positional may still specify the request URL or template. Trim surrounding whitespace and ignore empty inputs.
 
 Each input is a complete URL or a value substituted for `{}` in the URL, headers or body. The URL can be fixed when only headers or the body contain placeholders. Apply `encodeURIComponent` to URL substitutions and JSON string escaping to substitutions inside JSON strings.
 
@@ -54,26 +54,27 @@ Default to GET. Supplying a body with `-d` implies POST unless `-X` specifies a 
 
 Write results to `fetchbase.sqlite`, progress to `fetchbase.json` and errors to `fetchbase.errors.jsonl` in the current directory. Change the shared base name with `-o`. Skip definitive results by default. Replace them with `--overwrite`.
 
-| Option | Alias |
-| --- | --- |
-| `--output` | `-o` |
-| `--parallel` | `-p` |
-| `--rps` | `-r` |
-| `--delay` | `-D` |
-| `--overwrite` | `-f` |
-| `--header` | `-H` |
-| `--data` | `-d` |
-| `--method` | `-X` |
-| `--dry-run` | `-n` |
-| `--help` | `-h` |
-| `--version` | `-v` |
-| `--upgrade` | — |
-| `--config` | `-c` |
-| `--persist` | — |
+| Option        | Alias |
+| ------------- | ----- |
+| `--output`    | `-o`  |
+| `--input`     | `-i`  |
+| `--parallel`  | `-p`  |
+| `--rps`       | `-r`  |
+| `--delay`     | `-D`  |
+| `--overwrite` | `-f`  |
+| `--header`    | `-H`  |
+| `--data`      | `-d`  |
+| `--method`    | `-X`  |
+| `--dry-run`   | `-n`  |
+| `--help`      | `-h`  |
+| `--version`   | `-v`  |
+| `--upgrade`   | —     |
+| `--config`    | `-c`  |
+| `--persist`   | —     |
 
 ## Configuration
 
-Load an optional `fetchbase.toml` from the current directory using Bun's native TOML parser. Select a different file with `-c PATH`. For every setting, explicit command-line arguments, including URLs, take precedence over TOML values. Use built-in defaults for remaining settings.
+Load an optional `fetchbase.toml` from the current directory using Bun's native TOML parser. Select a different file with `-c PATH`. For every setting, explicit command-line arguments, including URLs, take precedence over TOML values. Use built-in defaults for remaining settings. See [`fetchbase.toml.example`](fetchbase.toml.example) for a complete sample with default values.
 
 ```toml
 url = "https://viacep.com.br/ws/{}/json/"
@@ -93,23 +94,23 @@ Validate arguments and configuration before starting a run. Reject unknown optio
 
 ## Exit codes
 
-| Code | Meaning |
-| --- | --- |
-| 0 | Successful completion, including recorded HTTP errors |
-| 1 | Unrecoverable internal error |
-| 2 | Invalid arguments or configuration |
-| 3 | Database already in use by another writer |
-| 130 | Manual interruption |
+| Code | Meaning                                               |
+| ---- | ----------------------------------------------------- |
+| 0    | Successful completion, including recorded HTTP errors |
+| 1    | Unrecoverable internal error                          |
+| 2    | Invalid arguments or configuration                    |
+| 3    | Database already in use by another writer             |
+| 130  | Manual interruption                                   |
 
 ## Scheduling
 
 Apply all three limits together, including on retries.
 
-| Option | Default | Behavior |
-| --- | --- | --- |
-| `--parallel N` | 1 | Allow up to N simultaneous requests. |
-| `--rps N` | Unlimited | Space starts globally by at least 1000/N ms. |
-| `--delay M` | 0 | Each worker waits M ms after its request finishes. |
+| Option         | Default   | Behavior                                           |
+| -------------- | --------- | -------------------------------------------------- |
+| `--parallel N` | 1         | Allow up to N simultaneous requests.               |
+| `--rps N`      | Unlimited | Space starts globally by at least 1000/N ms.       |
+| `--delay M`    | 0         | Each worker waits M ms after its request finishes. |
 
 With `-p 5 -r 10 -D 200`, starts are at least 100 ms apart. Each worker waits 200 ms after its response while the others can continue.
 
@@ -179,6 +180,7 @@ DATE/TIME            ELAPSED      PROGRESS    REQ/S     AVG   RETRY        ETA  
 ```
 
 Update JSON every second and at shutdown. States are `importing`, `running`, `waiting`, `paused`, `interrupted` and `completed`. Use `importing` while loading persistent inputs and `paused` after a requested stop.
+The JSON snapshot includes `sqlite_size_bytes`, the current size of the main SQLite database file in bytes, and `sqlite_size`, the same size formatted for display.
 
 When only delayed retries remain, stay in `waiting` and display a countdown to the next attempt in the terminal. Do not mark the run complete while retries remain.
 
@@ -198,6 +200,8 @@ When only delayed retries remain, stay in `waiting` and display a countdown to t
   "max_duration_ms": 920,
   "elapsed_seconds": 4200,
   "elapsed_human": "1h 10m 0s",
+  "sqlite_size_bytes": 5242880,
+  "sqlite_size": "5.0 MB",
   "eta_seconds": 5918,
   "eta_human": "1h 38m 38s"
 }
@@ -223,7 +227,7 @@ WHERE typeof(response_body) = 'text' AND json_valid(response_body);
 
 ## Releases
 
-Start at `0.0.1`. Increment only the patch until the maintainer explicitly requests a minor release. Roadmap entries do not authorize version bumps.
+Current version: `0.0.2`. Increment only the patch until the maintainer explicitly requests a minor release. Roadmap entries do not authorize version bumps.
 
 Require 100% line, function and branch coverage before distribution builds. Use deterministic tests with local HTTP servers, temporary SQLite databases and simulated clocks.
 

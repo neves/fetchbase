@@ -80,8 +80,11 @@ export class Progress {
 }
 
 export const heading =
-  "DATE/TIME            ELAPSED      PROGRESS    REQ/S     AVG   RETRY        ETA  COMPLETED/TOTAL";
-export function line(p: ReturnType<Progress["snapshot"]>) {
+  "DATE/TIME            ELAPSED      PROGRESS    REQ/S     AVG   RETRY        ETA  COMPLETED/TOTAL  SQLITE";
+export function line(
+  p: ReturnType<Progress["snapshot"]>,
+  databaseSize: number,
+) {
   const eta = p.eta_seconds === null ? "-" : clock(p.eta_seconds);
   const percent = p.percentage === null ? "-" : p.percentage.toFixed(2) + "%";
   const suffix =
@@ -95,5 +98,18 @@ export function line(p: ReturnType<Progress["snapshot"]>) {
     String(p.retrying).padStart(7),
     eta.padStart(10),
     " " + p.completed + "/" + (p.total ?? "?") + suffix,
+    formatBytes(databaseSize).padStart(10),
   ].join(" ");
+}
+
+export function formatBytes(size: number) {
+  if (size < 1024) return `${size} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let value = size / 1024;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+  return `${value.toFixed(1)} ${units[unit]}`;
 }

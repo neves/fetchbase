@@ -1,10 +1,17 @@
 {
   "name": "fetchbase",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "license": "MIT",
   "type": "module",
-  "bin": { "fetchbase": "./src/main.ts" },
-  "files": ["src", "LICENSE", "docs/cli.md"],
+  "bin": {
+    "fetchbase": "./src/main.ts"
+  },
+  "files": [
+    "src",
+    "LICENSE",
+    "docs/cli.md",
+    "docs/fetchbase.toml.example"
+  ],
   "packageManager": "bun@1.5.0",
   "devDependencies": {
     "@types/bun": "1.5.0",

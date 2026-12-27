@@ -4,6 +4,7 @@ const options = {
   help: { type: "boolean", short: "h" },
   version: { type: "boolean", short: "v" },
   config: { type: "string", short: "c" },
+  input: { type: "string", short: "i" },
   output: { type: "string", short: "o" },
   parallel: { type: "string", short: "p" },
   rps: { type: "string", short: "r" },
@@ -58,6 +59,12 @@ export function argumentsFor(argv: string[]) {
     inputs.shift();
   }
   if (command === "collect") {
+    if (
+      values.input !== undefined &&
+      (inputs.length > 1 ||
+        (inputs.length === 1 && !/^https?:\/\//i.test(inputs[0]!)))
+    )
+      throw new Error("--input cannot be combined with positional values");
     if (values.watch || values["retry-uncertain"] || values["skip-uncertain"])
       throw new Error("Management options require status or resume");
     if (values.persist && values["dry-run"] !== undefined)

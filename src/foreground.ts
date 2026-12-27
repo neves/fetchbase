@@ -5,6 +5,7 @@ import {
   appendFileSync,
   renameSync,
   writeFileSync,
+  statSync,
 } from "node:fs";
 import type { Database } from "bun:sqlite";
 import type { Settings } from "./config.ts";
@@ -12,7 +13,7 @@ import type { Input } from "./inputs.ts";
 import { openDatabase } from "./database.ts";
 import { capture, publicAddress } from "./http.ts";
 import { collect } from "./collect.ts";
-import { Progress, heading, line } from "./progress.ts";
+import { Progress, formatBytes, heading, line } from "./progress.ts";
 
 const ipEndpoint = Bun.env.FETCHBASE_IP_URL ?? "https://api.ipify.org";
 
@@ -34,10 +35,17 @@ export function report(
   progress: Progress,
   status?: Parameters<Progress["snapshot"]>[1],
 ) {
-  const snapshot = progress.snapshot(Date.now(), status);
+  const databaseSize = statSync(output + ".sqlite").size;
+  const snapshot = {
+    ...progress.snapshot(Date.now(), status),
+    sqlite_size_bytes: databaseSize,
+    sqlite_size: formatBytes(databaseSize),
+  };
   writeFileSync(output + ".json.tmp", JSON.stringify(snapshot) + "\n");
   renameSync(output + ".json.tmp", output + ".json");
-  process.stderr.write("\r" + line(snapshot) + "\x1b[K" + (status ? "\n" : ""));
+  process.stderr.write(
+    "\r" + line(snapshot, databaseSize) + "\x1b[K" + (status ? "\n" : ""),
+  );
 }
 
 export async function runCollection(

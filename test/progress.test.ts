@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { Progress, line } from "../src/progress.ts";
+import { Progress, formatBytes, line } from "../src/progress.ts";
 
 test("unknown totals, skipped keys, measured attempts and ETA", () => {
   const progress = new Progress(0);
@@ -15,7 +15,7 @@ test("unknown totals, skipped keys, measured attempts and ETA", () => {
     eta_seconds: null,
     eta_human: null,
   });
-  expect(line(unknown)).toContain("2/?");
+  expect(line(unknown, 123)).toContain("2/?");
   progress.importing = false;
   const known = progress.snapshot(60000);
   expect(known).toMatchObject({
@@ -30,9 +30,10 @@ test("unknown totals, skipped keys, measured attempts and ETA", () => {
     eta_seconds: 240,
     eta_human: "0h 4m 0s",
   });
-  expect(line(known)).toContain("33.33%");
+  expect(line(known, 123)).toContain("33.33%");
+  expect(line(known, 123)).toContain("123 B");
   progress.due = 65000;
-  expect(line(progress.snapshot(60000))).toContain("5s");
+  expect(line(progress.snapshot(60000), 123)).toContain("5s");
 });
 
 test("empty input has no pending work", () => {
@@ -43,4 +44,13 @@ test("empty input has no pending work", () => {
     percentage: 100,
     pending: 0,
   });
+});
+
+test("formats SQLite sizes across supported units", () => {
+  expect(formatBytes(0)).toBe("0 B");
+  expect(formatBytes(1024)).toBe("1.0 KB");
+  expect(formatBytes(1024 ** 2)).toBe("1.0 MB");
+  expect(formatBytes(1024 ** 3)).toBe("1.0 GB");
+  expect(formatBytes(1024 ** 4)).toBe("1.0 TB");
+  expect(formatBytes(1024 ** 5)).toBe("1024.0 TB");
 });

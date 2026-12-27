@@ -8,7 +8,7 @@ import { version } from "../package.json";
 import { argumentsFor } from "./arguments.ts";
 import { loadSettings } from "./config.ts";
 
-import { inputsFor } from "./inputs.ts";
+import { inputsFor, linesFromFile } from "./inputs.ts";
 import { renderRequest, preview } from "./requests.ts";
 import { schedule, simulate } from "./scheduler.ts";
 
@@ -20,9 +20,11 @@ const usage = `Usage: fetchbase [options] [URL ...]
        fetchbase resume [--retry-uncertain | --skip-uncertain] [-o NAME]
 
 Read one input per line from stdin when no values are given.
+Use -i, --input FILE to read values from a file instead of stdin.
 
   -c, --config FILE    Read settings from FILE (default: fetchbase.toml)
   -o, --output NAME    Base name for data and logs (default: fetchbase)
+  -i, --input FILE     Read one input per line from FILE
   -H, --header K:V     Set a request header, repeatable
   -d, --data BODY      Set request body and default to POST
   -X, --method METHOD  Override the HTTP method
@@ -58,7 +60,11 @@ try {
     if (args.command === "collect" && dryRun !== undefined) {
       const seen = new Set<string>();
       async function* unique() {
-        for await (const input of inputsFor(settings, args.inputs, console)) {
+        for await (const input of inputsFor(
+          settings,
+          args.inputs,
+          args.values.input ? linesFromFile(args.values.input) : console,
+        )) {
           if (seen.has(input.key)) continue;
           seen.add(input.key);
           yield input;
@@ -69,9 +75,22 @@ try {
         await simulate(dryRun);
       });
     } else if (args.command === "collect" && settings.persist) {
-      await persist(settings, args.inputs);
+      await persist(
+        settings,
+        args.inputs,
+        args.values.input ? linesFromFile(args.values.input) : console,
+      );
     } else if (args.command === "collect") {
-      if (await foreground(settings, inputsFor(settings, args.inputs, console)))
+      if (
+        await foreground(
+          settings,
+          inputsFor(
+            settings,
+            args.inputs,
+            args.values.input ? linesFromFile(args.values.input) : console,
+          ),
+        )
+      )
         process.exit(130);
     } else
       throw new Error(

@@ -1,5 +1,9 @@
 import { test, expect } from "bun:test";
 import { inputsFor } from "../src/inputs.ts";
+import { linesFromFile } from "../src/inputs.ts";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const settings = { headers: {} };
 const url = "https://example.com";
@@ -57,4 +61,39 @@ test("an empty JSON object alone is not an input template", async () => {
       data: "{}",
     }),
   ).toEqual([{ key: url, url }]);
+});
+
+test("reads file inputs as streamed lines and handles CRLF and a final line", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "inputs-"));
+  const path = join(dir, "values.txt");
+  try {
+    writeFileSync(path, " a\r\nb\nlast ");
+    expect(await Array.fromAsync(linesFromFile(path))).toEqual([
+      " a",
+      "b",
+      "last ",
+    ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("reports an unreadable input file", async () => {
+  await expect(
+    Array.fromAsync(linesFromFile(join(tmpdir(), "missing-fetchbase-input"))),
+  ).rejects.toThrow("Could not read input file");
+});
+
+test("can stop reading a file before EOF", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "inputs-"));
+  const path = join(dir, "values.txt");
+  try {
+    writeFileSync(path, "first\nsecond\n");
+    for await (const line of linesFromFile(path)) {
+      expect(line).toBe("first");
+      break;
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

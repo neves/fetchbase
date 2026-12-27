@@ -2,6 +2,7 @@ import { chmodSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { test, expect } from "bun:test";
 import { join } from "node:path";
+import { formatBytes } from "../src/progress.ts";
 import { Database } from "bun:sqlite";
 
 function command() {
@@ -15,13 +16,90 @@ function command() {
   ];
 }
 
+test("--input reads the file and takes precedence over stdin", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "input-file-"));
+  const path = join(cwd, "values.txt");
+  try {
+    await Bun.write(path, " a \na\nb\n");
+    const proc = Bun.spawn(
+      [...command(), "--dry-run=0", "-i", path, "https://example.test/{}"],
+      {
+        cwd,
+        stdin: Buffer.from("ignored\n"),
+        stderr: "pipe",
+      },
+    );
+    expect(await proc.exited).toBe(0);
+    const output = await new Response(proc.stdout).text();
+    expect(output.match(/^GET .+$/gm)).toEqual([
+      "GET /a HTTP/1.1",
+      "GET /b HTTP/1.1",
+    ]);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test("--input works with a persistent import", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "input-persist-"));
+  const path = join(cwd, "values.txt");
+  try {
+    await Bun.write(path, "a\nb\n");
+    const proc = Bun.spawn(
+      [
+        ...command(),
+        "--persist",
+        "-o",
+        "data",
+        "-i",
+        path,
+        "https://example.test/{}",
+      ],
+      {
+        cwd,
+        stdin: "ignore",
+        stderr: "pipe",
+      },
+    );
+    expect(await proc.exited).toBe(0);
+    const db = new Database(join(cwd, "data.sqlite"));
+    try {
+      expect(db.query("select key from work order by key").all()).toEqual([
+        { key: "a" },
+        { key: "b" },
+      ]);
+    } finally {
+      db.close();
+    }
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test("a file input can collect directly from a fixed URL", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "input-fixed-url-"));
+  const path = join(cwd, "values.txt");
+  using server = Bun.serve({ port: 0, fetch: () => new Response("ok") });
+  try {
+    await Bun.write(path, `${server.url.href}\n`);
+    const proc = Bun.spawn([...command(), "-o", "data", "-i", path], {
+      cwd,
+      stdin: "ignore",
+      stderr: "pipe",
+    });
+    expect(await proc.exited).toBe(0);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
 function cli(...args: string[]) {
   return Bun.spawnSync([...command(), ...args]);
 }
 
 test("prints the release version without starting a collection", () => {
   const run = cli("--version");
-  expect(run.stdout.toString()).toBe("0.0.1\n");
+  expect(run.stdout.toString()).toBe("0.0.2\n");
   expect(run.stderr.toString()).toBe("");
   expect(run.exitCode).toBe(0);
 });
@@ -130,12 +208,16 @@ test("foreground collection logs permanent errors, skips duplicates and saves a 
     expect(await new Response(proc.stdout).text()).toBe("");
     expect(await new Response(proc.stderr).text()).toContain("COMPLETED/TOTAL");
     const snapshot = Bun.file(join(cwd, "custom.json"));
-    expect(await snapshot.json()).toMatchObject({
+    const status = await snapshot.json();
+    expect(status).toMatchObject({
       status: "completed",
       completed: 2,
       total: 2,
       skipped: 0,
+      sqlite_size_bytes: expect.any(Number),
+      sqlite_size: expect.any(String),
     });
+    expect(status.sqlite_size).toBe(formatBytes(status.sqlite_size_bytes));
     const errors = await Bun.file(join(cwd, "custom.errors.jsonl")).text();
     expect(errors).not.toContain("secret");
     const logs = errors

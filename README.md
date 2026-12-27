@@ -43,7 +43,7 @@ bun install --frozen-lockfile
 bun src/main.ts --version
 ```
 
-The last command should print `0.0.1`. To install the command for your user,
+The last command should print `0.0.2`. To install the command for your user,
 pack the local checkout and install the resulting archive.
 
 ```sh
@@ -62,6 +62,7 @@ Preview two requests without sending traffic or writing files.
 
 ```sh
 fetchbase --dry-run=0 'https://example.com/{}' first second
+fetchbase --dry-run=0 --input values.txt 'https://example.com/{}'
 ```
 
 Then make one real GET request and check the saved progress.

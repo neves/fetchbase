@@ -25,6 +25,41 @@ test("defaults to sequential GET with no rate limit", async () => {
     persist: false,
   });
 });
+
+test("the sample TOML uses supported settings and defaults documented by help", async () => {
+  const samplePath = join(import.meta.dir, "../docs/fetchbase.toml.example");
+  const sample = Bun.TOML.parse(await Bun.file(samplePath).text());
+  const optionForSetting: Record<string, string> = {
+    output: "--output",
+    method: "--method",
+    parallel: "--parallel",
+    delay: "--delay",
+    persist: "--persist",
+    overwrite: "--overwrite",
+    headers: "--header",
+  };
+  expect(Object.keys(sample).sort()).toEqual(
+    Object.keys(optionForSetting).sort(),
+  );
+  const help = Bun.spawnSync([
+    process.execPath,
+    join(import.meta.dir, "../src/main.ts"),
+    "--help",
+  ]).stdout.toString();
+  for (const option of Object.values(optionForSetting))
+    expect(help).toContain(option);
+
+  const settings = await loadSettings(argumentsFor(["-c", samplePath]));
+  expect(settings).toMatchObject({
+    output: "fetchbase",
+    method: "GET",
+    parallel: 1,
+    delay: 0,
+    persist: false,
+    overwrite: false,
+    headers: {},
+  });
+});
 test("CLI overrides TOML values and individual headers case-insensitively", async () => {
   const settings = await configured(
     `

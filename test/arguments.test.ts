@@ -14,6 +14,8 @@ test("treats dry-run duration as optional without consuming inputs", () => {
     "-n",
   ]);
   expect(argumentsFor(["--dry-run=0"]).values["dry-run"]).toBe("0");
+  expect(argumentsFor(["-i", "values.txt"]).values.input).toBe("values.txt");
+  expect(argumentsFor(["--input=values.txt"]).values.input).toBe("values.txt");
 });
 test("applies flags only to their supported commands", () => {
   expect(argumentsFor(["-h"]).command).toBe("help");
@@ -40,6 +42,7 @@ for (const args of [
   ["--persist", "--dry-run"],
   ["resume", "-p", "3"],
   ["--upgrade", "url"],
+  ["-i", "values.txt", "first", "second"],
 ])
   test(`rejects ${args.join(" ")}`, () => {
     expect(() => argumentsFor(args)).toThrow();
