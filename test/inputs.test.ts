@@ -50,3 +50,11 @@ test("fixed URL supports a templated body or header and direct single collection
     { key: "a", url },
   ]);
 });
+test("an empty JSON object alone is not an input template", async () => {
+  expect(
+    await read([url], [], {
+      headers: { "content-type": "application/json" },
+      data: "{}",
+    }),
+  ).toEqual([{ key: url, url }]);
+});

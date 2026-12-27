@@ -1,3 +1,4 @@
+import { requestBody } from "./requests.ts";
 import type { Settings } from "./config.ts";
 
 export type Input = { key: string; url: string };
@@ -13,7 +14,8 @@ export async function* inputsFor(
   const template =
     url &&
     (url.includes("{}") ||
-      settings.data?.includes("{}") ||
+      requestBody(settings.data, "", settings.headers["content-type"]) !==
+        settings.data ||
       Object.values(settings.headers).some((value) => value.includes("{}")));
   const values = explicitURL && template ? args.slice(1) : args;
   const source = values.length ? values : url && !template ? [url] : stdin;
