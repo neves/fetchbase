@@ -1,0 +1,52 @@
+import { test, expect } from "bun:test";
+import { inputsFor } from "../src/inputs.ts";
+
+const settings = { headers: {} };
+const url = "https://example.com";
+const template = url + "/{}";
+async function read(
+  args: string[],
+  lines: string[] = [],
+  options: Parameters<typeof inputsFor>[0] = settings,
+) {
+  return await Array.fromAsync(inputsFor(options, args, lines));
+}
+
+test("streams arguments and stdin as trimmed keys, discarding blank lines", async () => {
+  const raw = ["  " + url + "  ", "", "\r", url + "/a"];
+  const expected = [
+    { key: url, url },
+    { key: url + "/a", url: url + "/a" },
+  ];
+  expect(await read(raw)).toEqual(expected);
+  expect(await read([], raw)).toEqual(expected);
+});
+test("keeps the unencoded key and escapes values only in URL placeholders", async () => {
+  const value = "São Paulo/a?b=1&x";
+  const expected = [
+    { key: value, url: url + "/S%C3%A3o%20Paulo%2Fa%3Fb%3D1%26x" },
+  ];
+  expect(await read([template, value])).toEqual(expected);
+  expect(await read([template], [value])).toEqual(expected);
+  expect(await read([value], [], { ...settings, url: template })).toEqual(
+    expected,
+  );
+  expect(await read([url], [], { ...settings, url: template })).toEqual([
+    { key: url, url },
+  ]);
+  expect(
+    await read([template, "a"], [], { ...settings, url: "https://other/{}" }),
+  ).toEqual([{ key: "a", url: url + "/a" }]);
+});
+test("fixed URL supports a templated body or header and direct single collection", async () => {
+  expect(await read([url], ["a"], { headers: { "x-id": "{}" } })).toEqual([
+    { key: "a", url },
+  ]);
+  expect(
+    await read([url, "b"], [], { ...settings, data: '{"name":"{}"}' }),
+  ).toEqual([{ key: "b", url }]);
+  expect(await read([], [], { ...settings, url })).toEqual([{ key: url, url }]);
+  expect(await read([], ["a"], { ...settings, url, data: "{}" })).toEqual([
+    { key: "a", url },
+  ]);
+});
