@@ -7,7 +7,7 @@ jobs:
   verify:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.5.0
@@ -23,12 +23,12 @@ jobs:
           - { runner: ubuntu-24.04, target: linux-x64 }
           - { runner: ubuntu-24.04-arm, target: linux-arm64 }
           - { runner: macos-15-intel, target: darwin-x64 }
-          - { runner: macos-15, target: darwin-arm64 }
+          - { runner: macos-26, target: darwin-arm64 }
           - { runner: windows-2025, target: windows-x64 }
           - { runner: windows-11-arm, target: windows-arm64 }
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.5.0

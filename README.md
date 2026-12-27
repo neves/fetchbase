@@ -1,0 +1,86 @@
+# Fetchbase
+
+Fetchbase collects HTTP responses in SQLite. Give it URLs or a URL template
+and a list of values. It keeps one result per trimmed input and skips
+finished inputs when you run the same collection again.
+
+## Install from source
+
+Use [Bun 1.5.0](https://bun.com/docs/installation) and Git. No Node.js
+installation is required. There is no published GitHub release yet.
+
+```sh
+git clone https://github.com/neves/fetchbase.git
+cd fetchbase
+bun --version
+bun install --frozen-lockfile
+bun src/main.ts --version
+```
+
+The last command should print `0.0.1`. To install the command for your user,
+pack the local checkout and install the resulting archive.
+
+```sh
+bun pm pack --filename fetchbase.tgz
+bun install -g ./fetchbase.tgz
+fetchbase --version
+```
+
+If your shell cannot find `fetchbase`, add the directory printed by
+`bun pm bin -g` to your PATH. You can also skip the global install and
+replace `fetchbase` with `bun src/main.ts` in the examples below.
+
+## Try a collection
+
+Preview two requests without sending traffic or writing files.
+
+```sh
+fetchbase --dry-run=0 'https://example.com/{}' first second
+```
+
+Then make one real GET request and check the saved progress.
+
+```sh
+fetchbase -o demo https://example.com
+fetchbase status -o demo
+```
+
+The first command creates `demo.sqlite` and `demo.json` in the current
+directory. HTTP and network errors go to `demo.errors.jsonl`. To inspect
+the response with the optional SQLite CLI, run the following command.
+
+```sh
+sqlite3 demo.sqlite 'SELECT key, status, duration_ms, final_url FROM requests;'
+```
+
+Repeat the GET with `-f` to replace the saved result. Use a different
+`-o` name for a separate collection. The key is the input before template
+substitution, so two templates using the same values share keys.
+
+Fetchbase also looks up your public IP using api.ipify.org during real
+collections. Network failures and transient HTTP errors can retry
+indefinitely. Press Ctrl+C once to finish active requests and save progress.
+
+## Build a standalone executable on Linux x64
+
+From the checkout, run the tests, package checks and native build.
+
+```sh
+bun run package
+(cd dist && sha256sum -c checksums.txt)
+```
+
+After the checksum passes, install the executable in a directory on your PATH.
+
+```sh
+install -Dm755 dist/fetchbase-linux-x64 "$HOME/.local/bin/fetchbase"
+"$HOME/.local/bin/fetchbase" --version
+```
+
+The standalone executable runs without Bun. See [native checks](docs/native-checks.md)
+for other targets and the [CLI guide](docs/cli.md) for stdin, request
+templates, rate limits, credentials and persistent collections.
+
+## License
+
+[MIT](LICENSE)
