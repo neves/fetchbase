@@ -1,0 +1,120 @@
+import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { argumentsFor } from "../src/arguments.ts";
+import { loadSettings } from "../src/config.ts";
+
+async function configured(toml: string | null, ...argv: string[]) {
+  const cwd = mkdtempSync(join(tmpdir(), "fetchbase-"));
+  try {
+    if (toml !== null) await Bun.write(join(cwd, "fetchbase.toml"), toml);
+    return await loadSettings(argumentsFor(argv), cwd);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}
+test("defaults to sequential GET with no rate limit", async () => {
+  expect(await configured(null)).toMatchObject({
+    method: "GET",
+    output: "fetchbase",
+    parallel: 1,
+    rps: undefined,
+    delay: 0,
+    overwrite: false,
+    persist: false,
+  });
+});
+test("CLI overrides TOML values and individual headers case-insensitively", async () => {
+  const settings = await configured(
+    `
+    url="https://example.com/{}"
+    parallel=15
+    rps=5
+    delay=60
+    output="test"
+    overwrite=true
+    data="hello"
+    [headers]
+    Accept="text/html"
+    Authorization="Bearer \${MY_TOKEN}"
+  `,
+    "-p",
+    "3",
+    "-D",
+    "0",
+    "-H",
+    "accept: application/json",
+    "-H",
+    "X-Tag: a: b",
+  );
+  expect(settings).toMatchObject({
+    url: "https://example.com/{}",
+    parallel: 3,
+    delay: 0,
+    rps: 5,
+    output: "test",
+    overwrite: true,
+    method: "POST",
+    headers: {
+      accept: "application/json",
+      authorization: "Bearer ${MY_TOKEN}",
+      "x-tag": "a: b",
+    },
+  });
+});
+test("explicit configuration, CLI controls and intentional zeroes", async () => {
+  expect(
+    await configured(
+      'method="PUT"\npersist=true',
+      "-c",
+      "fetchbase.toml",
+      "-o",
+      "other",
+      "-r",
+      "2.5",
+      "-d",
+      "x",
+      "-f",
+    ),
+  ).toMatchObject({
+    method: "PUT",
+    output: "other",
+    rps: 2.5,
+    overwrite: true,
+    persist: true,
+  });
+  expect(
+    await configured(
+      'method="POST"\n"dry-run"=500',
+      "-X",
+      "patch",
+      "--dry-run=0",
+    ),
+  ).toMatchObject({ method: "PATCH", dryRun: 0 });
+});
+for (const [file, args] of [
+  [null, ["-c", "missing.toml"]],
+  ["[invalid", []],
+  ["typo=1", []],
+  ["parallel=0", []],
+  ['rps="1"', []],
+  ["overwrite=1", []],
+  ["url=false", []],
+  ['output=""', []],
+  ["headers=1", []],
+  ["headers=[]", []],
+  ["headers.Bad=3", []],
+  ["persist=true", ["-n"]],
+  [null, ["-D", "1.5"]],
+  [null, ["-p", "10foo"]],
+  [null, ["-r", "0"]],
+  [null, ["--dry-run="]],
+  [null, ["-H", "bad"]],
+  [null, ["-H", "a: one\ntwo"]],
+  [null, ["-X", "bad method"]],
+  [null, ["-X", "GET", "-d", "body"]],
+] satisfies [string | null, string[]][])
+  test(`rejects ${file} ${args.join(" ")}`, async () => {
+    await expect(configured(file, ...args)).rejects.toThrow();
+  });

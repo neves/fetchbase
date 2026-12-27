@@ -36,3 +36,9 @@ test("reports unsupported operations without sending requests", () => {
   expect(cli("https://example.test").exitCode).toBe(2);
   expect(cli("--help").stdout.toString()).toContain("Usage:");
 }, 15000);
+
+test("validates option values before collecting", () => {
+  const run = cli("-p", "0");
+  expect(run.exitCode).toBe(2);
+  expect(run.stderr.toString()).toContain("parallel");
+});
