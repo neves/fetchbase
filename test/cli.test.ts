@@ -1,16 +1,22 @@
+import { chmodSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { test, expect } from "bun:test";
 import { join } from "node:path";
+import { Database } from "bun:sqlite";
 
-function cli(...args: string[]) {
+function command() {
   const preload = Bun.env.FETCHBASE_COVERAGE
     ? ["--preload", join(import.meta.dir, "../scripts/instrument.ts")]
     : [];
-  return Bun.spawnSync([
+  return [
     process.execPath,
     ...preload,
     join(import.meta.dir, "../src/main.ts"),
-    ...args,
-  ]);
+  ];
+}
+
+function cli(...args: string[]) {
+  return Bun.spawnSync([...command(), ...args]);
 }
 
 test("prints the release version without starting a collection", () => {
@@ -33,7 +39,7 @@ test("rejects invalid options with exit code 2", () => {
 });
 test("reports unsupported operations without sending requests", () => {
   expect(cli("status").exitCode).toBe(2);
-  expect(cli("https://example.test").exitCode).toBe(2);
+  expect(cli("--upgrade").exitCode).toBe(2);
   expect(cli("--help").stdout.toString()).toContain("Usage:");
 }, 15000);
 
@@ -41,4 +47,490 @@ test("validates option values before collecting", () => {
   const run = cli("-p", "0");
   expect(run.exitCode).toBe(2);
   expect(run.stderr.toString()).toContain("parallel");
+});
+
+test("dry runs preview each stdin key once without traffic or output files", async () => {
+  let hits = 0;
+  using server = Bun.serve({
+    port: 0,
+    fetch() {
+      hits++;
+      return new Response();
+    },
+  });
+  const cwd = mkdtempSync(join(tmpdir(), "dry-"));
+  try {
+    const proc = Bun.spawn(
+      [
+        ...command(),
+        "--dry-run=0",
+        "-H",
+        "Authorization: secret",
+        server.url + "{}",
+      ],
+      { cwd, stdin: Buffer.from(" a \na\nb\n"), stderr: "pipe" },
+    );
+    expect(await proc.exited).toBe(0);
+    const output = await new Response(proc.stdout).text();
+    expect(output.match(/^GET .+$/gm)).toEqual([
+      "GET /a HTTP/1.1",
+      "GET /b HTTP/1.1",
+    ]);
+    expect(output).toContain("authorization: [redacted]");
+    expect(output).not.toContain("secret");
+    expect(hits).toBe(0);
+    expect(readdirSync(cwd)).toEqual([]);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test("a nonzero dry run simulates the request and prints its body", () => {
+  const run = cli(
+    "--dry-run=2",
+    "-d",
+    "value={}",
+    "https://example.test",
+    "hello",
+  );
+  expect(run.exitCode).toBe(0);
+  expect(run.stdout.toString()).toContain("value=hello");
+});
+
+function launch(cwd: string, ip: string, ...args: string[]) {
+  return Bun.spawn([...command(), ...args], {
+    cwd,
+    env: { ...Bun.env, FETCHBASE_IP_URL: ip },
+    stderr: "pipe",
+    stdin: "pipe",
+  });
+}
+test("foreground collection logs permanent errors, skips duplicates and saves a final snapshot", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "foreground-"));
+  using server = Bun.serve({
+    port: 0,
+    fetch(req) {
+      if (req.url.endsWith("/ip")) return new Response("192.0.2.1");
+      return new Response("missing", { status: 404 });
+    },
+  });
+  try {
+    const proc = launch(
+      cwd,
+      server.url + "ip",
+      "-H",
+      "Authorization: secret",
+      "-o",
+      "custom",
+      server.url.href,
+      server.url.href,
+      "ftp://bad",
+    );
+    expect(await proc.exited).toBe(0);
+    expect(await new Response(proc.stdout).text()).toBe("");
+    expect(await new Response(proc.stderr).text()).toContain("COMPLETED/TOTAL");
+    const snapshot = Bun.file(join(cwd, "custom.json"));
+    expect(await snapshot.json()).toMatchObject({
+      status: "completed",
+      completed: 2,
+      total: 2,
+      skipped: 0,
+    });
+    const errors = await Bun.file(join(cwd, "custom.errors.jsonl")).text();
+    expect(errors).not.toContain("secret");
+    const logs = errors
+      .trim()
+      .split("\n")
+      .map((s) => JSON.parse(s));
+    expect(logs).toHaveLength(2);
+    expect(logs).toContainEqual(
+      expect.objectContaining({
+        status: 404,
+        attempt: 1,
+        key: server.url.href,
+      }),
+    );
+    const next = launch(
+      cwd,
+      server.url + "ip",
+      "-o",
+      "custom",
+      server.url.href,
+    );
+    expect(await next.exited).toBe(0);
+    expect(await snapshot.json()).toMatchObject({
+      completed: 1,
+      total: 1,
+      skipped: 1,
+      percentage: 100,
+    });
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test("Ctrl+C cancels waits, reports interrupted and preserves retry work", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "interrupt-"));
+  using server = Bun.serve({
+    port: 0,
+    fetch: (req) =>
+      req.url.endsWith("ip")
+        ? new Response("192.0.2.1")
+        : new Response("later", { status: 503 }),
+  });
+  await using proc = launch(cwd, server.url + "ip", server.url.href);
+  try {
+    const reader = proc.stderr.getReader();
+    let output = "";
+    while (!output.includes("retry in")) {
+      const { done, value } = await reader.read();
+      if (done) throw Error(output);
+      output += new TextDecoder().decode(value);
+    }
+    const lock = Bun.spawnSync([...command(), server.url.href], { cwd });
+    expect(lock.exitCode).toBe(3);
+    const snapshot = Bun.file(join(cwd, "fetchbase.json"));
+    expect(await snapshot.json()).toMatchObject({
+      status: "waiting",
+      retrying: 1,
+    });
+    proc.kill("SIGINT");
+    expect(await proc.exited).toBe(130);
+    expect(await snapshot.json()).toMatchObject({
+      status: "interrupted",
+      retrying: 1,
+      completed: 0,
+    });
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test("Ctrl+C drains an active request, a second signal forces exit", async () => {
+  for (const force of [false, true]) {
+    const cwd = mkdtempSync(join(tmpdir(), "drain-"));
+    const active = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    using server = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        if (req.url.endsWith("ip")) return new Response("192.0.2.1");
+        active.resolve();
+        await release.promise;
+        return new Response("done");
+      },
+    });
+    await using proc = launch(
+      cwd,
+      server.url + "ip",
+      server.url + "{}",
+      "a",
+      "b",
+    );
+    try {
+      await active.promise;
+      proc.kill("SIGINT");
+      await Bun.sleep(80);
+      if (force) proc.kill("SIGINT");
+      else release.resolve();
+      expect(await proc.exited).toBe(130);
+      if (!force)
+        expect(
+          await Bun.file(join(cwd, "fetchbase.json")).json(),
+        ).toMatchObject({ status: "interrupted", completed: 1, total: 2 });
+    } finally {
+      release.resolve();
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  }
+});
+
+test("with no arguments a pipe supplies URLs and the total stays unknown until EOF", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "pipe-"));
+  using server = Bun.serve({ port: 0, fetch: () => new Response("ok") });
+  await using proc = launch(cwd, server.url + "ip");
+  try {
+    proc.stdin.write(server.url.href + "\n");
+    await proc.stdin.flush();
+    const first = await proc.stderr.getReader().read();
+    expect(new TextDecoder().decode(first.value)).toContain("COMPLETED/TOTAL");
+    proc.stdin.end();
+    expect(await proc.exited).toBe(0);
+    expect(await Bun.file(join(cwd, "fetchbase.json")).json()).toMatchObject({
+      total: 1,
+      completed: 1,
+    });
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test.skipIf(process.platform !== "linux")(
+  "service handoff releases the writer, waits for credentials and restarts with the saved configuration",
+  async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "service-"));
+    const base = join(cwd, "data");
+    const received: string[] = [];
+    using server = Bun.serve({
+      port: 0,
+      fetch(req) {
+        if (req.url.endsWith("ip")) return new Response("192.0.2.1");
+        received.push(req.headers.get("Authorization")!);
+        return new Response("ok");
+      },
+    });
+    const start = (token: string, ...args: string[]) =>
+      Bun.spawn([...command(), ...args], {
+        cwd,
+        env: {
+          ...Bun.env,
+          HOME: cwd,
+          PATH: cwd,
+          FETCHBASE_IP_URL: server.url + "ip",
+          MY_TOKEN: token,
+        },
+        stderr: "pipe",
+      });
+    try {
+      await Bun.write(
+        join(cwd, "systemctl"),
+        '#!/bin/sh\necho "$@" >> commands\n',
+      );
+      chmodSync(join(cwd, "systemctl"), 0o755);
+      const run = start(
+        "never-store-this",
+        "--persist",
+        "-o",
+        "data",
+        "-H",
+        "Authorization: Bearer ${MY_TOKEN}",
+        server.url.href,
+        "broken",
+      );
+      expect(await run.exited).toBe(0);
+      expect(received).toEqual([]);
+      expect(await Bun.file(join(cwd, "commands")).text()).toContain(
+        "enable --now",
+      );
+      await Bun.write(join(cwd, "fetchbase.toml"), "invalid = true");
+      expect(await start("", "--worker", base).exited).toBe(1);
+      expect(await Bun.file(base + ".json").json()).toMatchObject({
+        status: "waiting",
+      });
+      expect(await Bun.file(base + ".errors.jsonl").text()).toContain(
+        "MY_TOKEN",
+      );
+      expect(await start("refreshed", "--worker", base).exited).toBe(0);
+      expect(received).toEqual(["Bearer refreshed"]);
+      expect(await Bun.file(join(cwd, "commands")).text()).toContain("disable");
+      for (const suffix of [".json", ".sqlite", ".errors.jsonl"]) {
+        const text = await Bun.file(base + suffix).text();
+        expect(text).not.toContain("never-store-this");
+        expect(text).not.toContain("refreshed");
+      }
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  },
+);
+
+test.skipIf(process.platform !== "linux")(
+  "service launch failures preserve work, and interrupting a worker unregisters it",
+  async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "worker-"));
+    const base = join(cwd, "data");
+    const active = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    using server = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        if (req.url.endsWith("/ip")) return new Response("192.0.2.1");
+        active.resolve();
+        await release.promise;
+        return new Response("ok");
+      },
+    });
+    const start = (...args: string[]) =>
+      Bun.spawn([...command(), ...args], {
+        cwd,
+        env: {
+          ...Bun.env,
+          HOME: cwd,
+          PATH: cwd,
+          FETCHBASE_IP_URL: server.url + "ip",
+        },
+        stderr: "pipe",
+      });
+    try {
+      expect(await start("--worker", base).exited).toBe(2);
+      const path = join(cwd, "systemctl");
+      await Bun.write(path, "#!/bin/sh\nexit 1\n");
+      chmodSync(path, 0o755);
+      const failed = start("--persist", "-o", "data", server.url.href);
+      expect(await failed.exited).toBe(2);
+      expect(await new Response(failed.stderr).text()).toContain(
+        "Service command failed",
+      );
+      await Bun.write(path, '#!/bin/sh\necho "$@" >> commands\n');
+      await using run = start("--worker", base);
+      await active.promise;
+      run.kill("SIGINT");
+      await Bun.sleep(80);
+      release.resolve();
+      expect(await run.exited).toBe(130);
+      expect(await Bun.file(base + ".json").json()).toMatchObject({
+        status: "interrupted",
+      });
+      expect(await Bun.file(join(cwd, "commands")).text()).toContain("disable");
+    } finally {
+      release.resolve();
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  },
+);
+
+test.skipIf(process.platform !== "linux")(
+  "a viewer can exit independently, stop drains, and resume preserves pending work",
+  async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "control-"));
+    const base = join(cwd, "custom");
+    const active = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const hits: string[] = [];
+    using server = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        if (req.url.endsWith("/ip")) return new Response("192.0.2.1");
+        hits.push(req.url);
+        active.resolve();
+        await release.promise;
+        return new Response("ok");
+      },
+    });
+    const start = (...args: string[]) =>
+      Bun.spawn([...command(), ...args], {
+        cwd,
+        env: {
+          ...Bun.env,
+          HOME: cwd,
+          PATH: cwd,
+          FETCHBASE_IP_URL: server.url + "ip",
+        },
+        stderr: "pipe",
+      });
+    try {
+      await Bun.write(join(cwd, "systemctl"), "#!/bin/sh\nexit 0\n");
+      chmodSync(join(cwd, "systemctl"), 0o755);
+      expect(
+        await start("--persist", "-o", "custom", server.url + "{}", "a", "b")
+          .exited,
+      ).toBe(0);
+      await using run = start("--worker", base);
+      await active.promise;
+      await using viewer = start("status", "--watch", "-o", "custom");
+      const reader = viewer.stderr.getReader();
+      let output = "";
+      while (!output.includes(" uncertain ")) {
+        const part = await reader.read();
+        if (part.done) throw Error(output);
+        output += new TextDecoder().decode(part.value);
+      }
+      expect(output).toContain("COMPLETED/TOTAL");
+      viewer.kill("SIGINT");
+      await viewer.exited;
+      expect(run.exitCode).toBeNull();
+      const stop = start("stop", "-o", "custom");
+      await Bun.sleep(1300);
+      release.resolve();
+      expect(await stop.exited).toBe(0);
+      expect(await run.exited).toBe(0);
+      expect(hits).toHaveLength(1);
+      const status = start("status", "-o", "custom");
+      expect(await status.exited).toBe(0);
+      expect(await new Response(status.stdout).json()).toMatchObject({
+        status: "paused",
+        completed: 1,
+        pending: 1,
+      });
+      expect(await start("resume", "-o", "custom").exited).toBe(0);
+      expect(await start("--worker", base).exited).toBe(0);
+      expect(hits).toEqual([server.url + "a", server.url + "b"]);
+    } finally {
+      release.resolve();
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  },
+  10000,
+);
+
+test.skipIf(process.platform !== "linux")(
+  "plain resume preserves uncertain POSTs, retry and skip require explicit choices",
+  async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "uncertain-"));
+    const base = join(cwd, "custom");
+    const start = (...args: string[]) =>
+      Bun.spawn([...command(), ...args], {
+        cwd,
+        env: { ...Bun.env, HOME: cwd, PATH: cwd },
+        stderr: "pipe",
+      });
+    try {
+      await Bun.write(join(cwd, "systemctl"), "#!/bin/sh\nexit 0\n");
+      chmodSync(join(cwd, "systemctl"), 0o755);
+      expect(await start("resume", "-o", base).exited).toBe(2);
+      expect(
+        await start(
+          "--persist",
+          "-X",
+          "POST",
+          "-o",
+          base,
+          "https://example.test",
+        ).exited,
+      ).toBe(0);
+      using db = new Database(base + ".sqlite");
+      db.run("UPDATE work SET state='active'");
+      const state = () => db.query("select state from work").get();
+      expect(await start("stop", "-o", base).exited).toBe(0);
+      expect(await start("stop", "-o", base).exited).toBe(0);
+      expect(await start("resume", "-o", base).exited).toBe(0);
+      expect(state()).toEqual({ state: "uncertain" });
+      expect(
+        await start("resume", "-o", base, "--retry-uncertain").exited,
+      ).toBe(0);
+      expect(state()).toEqual({ state: "retry" });
+      db.run("UPDATE work SET state='uncertain'");
+      expect(await start("resume", "-o", base, "--skip-uncertain").exited).toBe(
+        0,
+      );
+      expect(state()).toBeNull();
+      db.run("DELETE FROM persistent_run");
+      expect(await start("resume", "-o", base).exited).toBe(2);
+      expect(await start("stop", "-o", base).exited).toBe(2);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  },
+);
+
+test("a missing credential fails before a foreground POST can be claimed", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "preflight-"));
+  try {
+    const run = launch(
+      cwd,
+      "http://127.0.0.1:1",
+      "-X",
+      "POST",
+      "-H",
+      "Authorization: Bearer ${FETCHBASE_NOT_SET_TEST}",
+      "https://example.test/",
+    );
+    expect(await run.exited).toBe(2);
+    expect(await new Response(run.stderr).text()).toContain(
+      "FETCHBASE_NOT_SET_TEST",
+    );
+    expect(readdirSync(cwd)).toEqual([]);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
 });

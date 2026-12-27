@@ -41,6 +41,16 @@ export function requestBody(
   return data.replaceAll("{}", () => key);
 }
 
+export function missingCredential(headers: Settings["headers"]) {
+  for (const template of Object.values(headers)) {
+    for (const [, name] of template.matchAll(
+      /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g,
+    )) {
+      if (!Bun.env[name!]) return name;
+    }
+  }
+}
+
 export function renderRequest(
   { key, url }: Input,
   {

@@ -4,6 +4,7 @@ export function batchWriter<T>(
   db: Database,
   write: (entry: T) => void,
   onError: (error: unknown) => void,
+  committed?: (entry: T) => void,
 ) {
   const pending: T[] = [];
   const commit = db.transaction(() => {
@@ -17,7 +18,6 @@ export function batchWriter<T>(
     clearTimeout(timer);
     try {
       commit();
-      pending.length = 0;
     } catch (error) {
       onError(error);
       retry = new Promise<void>((resolve) => setTimeout(resolve, 60_000)).then(
@@ -28,6 +28,7 @@ export function batchWriter<T>(
       );
       return retry;
     }
+    for (const entry of pending.splice(0)) committed?.(entry);
   }
   async function push(entry: T) {
     while (retry) await retry;

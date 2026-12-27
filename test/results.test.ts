@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { renderRequest } from "../src/requests.ts";
 import { results, type Result } from "../src/results.ts";
 
-export function sample(key: string): Result {
+function sample(key: string): Result {
   const request = renderRequest(
     { key, url: "https://example.com/old" },
     {

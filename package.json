@@ -3,6 +3,8 @@
   "version": "0.0.1",
   "license": "MIT",
   "type": "module",
+  "bin": { "fetchbase": "./src/main.ts" },
+  "files": ["src", "LICENSE", "docs/cli.md"],
   "packageManager": "bun@1.5.0",
   "devDependencies": {
     "@types/bun": "1.5.0",
@@ -13,6 +15,8 @@
   },
   "scripts": {
     "coverage": "bun scripts/coverage.ts",
+    "test:package": "bun scripts/test-package.ts",
+    "package": "bun run verify && bun run test:package && bun scripts/package.ts",
     "verify": "bun check && bun lint src test scripts && bun fmt --check src test scripts && bun run coverage"
   }
 }

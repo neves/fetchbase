@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { recovery } from "./recovery.ts";
 import type { Input } from "./inputs.ts";
 import { results, type Result } from "./results.ts";
 
@@ -7,6 +8,8 @@ type Attempt = Entry & { attempt: number };
 
 export function workQueue(db: Database) {
   const store = results(db);
+  const policy = recovery();
+  db.function("available_at", policy.available);
   db.exec(`
     CREATE TABLE IF NOT EXISTS work (
       key TEXT PRIMARY KEY NOT NULL,
@@ -19,6 +22,7 @@ export function workQueue(db: Database) {
     CREATE INDEX IF NOT EXISTS work_due ON work(state, due);
     CREATE TEMP TABLE IF NOT EXISTS seen (key TEXT PRIMARY KEY) WITHOUT ROWID;
     DELETE FROM seen;
+    INSERT INTO seen SELECT key FROM work;
     UPDATE work SET state = CASE
       WHEN method IN ('GET','HEAD','PUT','DELETE','OPTIONS','TRACE') THEN 'retry'
       ELSE 'uncertain' END
@@ -29,17 +33,27 @@ export function workQueue(db: Database) {
     INSERT OR IGNORE INTO work (key,url,method)
     SELECT ?1,?2,?3 WHERE ?4 OR NOT EXISTS (SELECT 1 FROM requests WHERE key=?1)
   `);
-  const add = db.transaction(
+  const admit = db.transaction(
     ({ key, url, method }: Entry, overwrite: boolean) => {
-      if (!remember.run(key).changes) return false;
-      return enqueue.run(key, url, method, Number(overwrite)).changes === 1;
+      if (!remember.run(key).changes) return "duplicate";
+      const target = URL.parse(url);
+      if (
+        !target ||
+        !["http:", "https:"].includes(target.protocol) ||
+        target.username ||
+        target.password
+      )
+        return "invalid";
+      return enqueue.run(key, url, method, Number(overwrite)).changes
+        ? "added"
+        : "skipped";
     },
   );
 
   const claim = db.query<Attempt, [string, number]>(`
     UPDATE work SET state='active', attempt=attempt+1
     WHERE rowid = (
-      SELECT rowid FROM work WHERE state=? AND due<=?
+      SELECT rowid FROM work WHERE state=?1 AND due<=?2 AND available_at(url)<=?2
       ORDER BY due,rowid LIMIT 1
     )
     RETURNING key,url,method,attempt
@@ -72,8 +86,19 @@ export function workQueue(db: Database) {
   const uncertain = db.query<{ n: number }, []>(
     "SELECT count(*) AS n FROM work WHERE state='uncertain'",
   );
+  const ready = db.query(
+    "SELECT 1 FROM work WHERE state IN ('fresh','retry') AND due<=?1 AND available_at(url)<=?1 LIMIT 1",
+  );
+  const due = db.query<{ due: number | null }, []>(
+    "SELECT min(max(due,available_at(url))) as due FROM work WHERE state IN ('fresh','retry')",
+  );
   return {
-    add,
+    policy,
+    ready: (now: number) => !!ready.get(now),
+    due: () => due.get()!.due,
+    admit,
+    add: (entry: Entry, overwrite: boolean) =>
+      admit(entry, overwrite) === "added",
     take,
     finish,
     nextRetry: () => next.get()!.due,
