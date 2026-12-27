@@ -4,6 +4,26 @@ Fetchbase collects HTTP responses in SQLite. Give it URLs or a URL template
 and a list of values. It keeps one result per trimmed input and skips
 finished inputs when you run the same collection again.
 
+## Quick install for Linux and macOS
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/neves/fetchbase/main/install.sh | sh
+```
+
+Until the first binary release, install [Bun 1.5.0](https://bun.com/docs/installation)
+first. The installer verifies a pinned source archive and links the CLI into
+`~/.local/bin`. Keep Bun installed to run this version. Once release binaries
+are available, the same command will select the x64 or ARM64 executable for
+your OS and verify its SHA-256 checksum before replacing an existing command.
+
+```sh
+export PATH="$HOME/.local/bin:$PATH"
+fetchbase --version
+```
+
+To choose another directory, set `FETCHBASE_INSTALL_DIR` on the `sh` side
+of the pipe. No administrator privileges are required.
+
 ## Install from source
 
 Use [Bun 1.5.0](https://bun.com/docs/installation) and Git. No Node.js

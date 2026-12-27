@@ -17,14 +17,14 @@ independent native checks. A missing runner or toolchain is an unverified
 target. A failed build or smoke test excludes that target from distribution.
 See [ADR 0005](adr/0005-runtime.md).
 
-| Host | Asset | Local evidence |
+| Host | Asset | [GitHub Actions verification](https://github.com/neves/fetchbase/actions/runs/52165294300) |
 | --- | --- | --- |
 | Linux x64 | `fetchbase-linux-x64` | Built and tested |
-| Linux ARM64 | `fetchbase-linux-arm64` | Pending native run |
-| macOS x64 | `fetchbase-darwin-x64` | Pending native run |
-| macOS ARM64 | `fetchbase-darwin-arm64` | Pending native run |
-| Windows x64 | `fetchbase-windows-x64.exe` | Pending native run |
-| Windows ARM64 | `fetchbase-windows-arm64.exe` | Pending native run |
+| Linux ARM64 | `fetchbase-linux-arm64` | Built and tested |
+| macOS x64 | `fetchbase-darwin-x64` | Built and tested |
+| macOS ARM64 | `fetchbase-darwin-arm64` | Built and tested |
+| Windows x64 | `fetchbase-windows-x64.exe` | Built and tested |
+| Windows ARM64 | `fetchbase-windows-arm64.exe` | Built and tested |
 
 Each native build writes its own `dist/checksums.txt` with the stable asset
 name. On Linux, run `cd dist && sha256sum -c checksums.txt` to verify it.
