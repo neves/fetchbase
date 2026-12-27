@@ -5,6 +5,14 @@
   "type": "module",
   "packageManager": "bun@1.5.0",
   "devDependencies": {
-    "@types/bun": "1.5.0"
+    "@types/bun": "1.5.0",
+    "@types/istanbul-lib-coverage": "2.0.6",
+    "@types/istanbul-lib-instrument": "1.7.8",
+    "istanbul-lib-coverage": "3.2.2",
+    "istanbul-lib-instrument": "6.0.3"
+  },
+  "scripts": {
+    "coverage": "bun scripts/coverage.ts",
+    "verify": "bun check && bun lint src test scripts && bun fmt --check src test scripts && bun run coverage"
   }
 }
