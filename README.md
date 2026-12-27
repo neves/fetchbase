@@ -10,11 +10,10 @@ finished inputs when you run the same collection again.
 curl -fsSL https://raw.githubusercontent.com/neves/fetchbase/main/install.sh | sh
 ```
 
-Until the first binary release, install [Bun 1.5.0](https://bun.com/docs/installation)
-first. The installer verifies a pinned source archive and links the CLI into
-`~/.local/bin`. Keep Bun installed to run this version. Once release binaries
-are available, the same command will select the x64 or ARM64 executable for
-your OS and verify its SHA-256 checksum before replacing an existing command.
+The installer detects x64 or ARM64, downloads the standalone executable
+from [GitHub Releases](https://github.com/neves/fetchbase/releases/latest),
+and verifies its SHA-256 checksum before installing it in `~/.local/bin`.
+You do not need Bun or Node.js.
 
 ```sh
 export PATH="$HOME/.local/bin:$PATH"
@@ -24,10 +23,17 @@ fetchbase --version
 To choose another directory, set `FETCHBASE_INSTALL_DIR` on the `sh` side
 of the pipe. No administrator privileges are required.
 
+## Windows
+
+Download the matching `fetchbase-windows-x64.exe` or `fetchbase-windows-arm64.exe`
+and `checksums.txt` from [GitHub Releases](https://github.com/neves/fetchbase/releases/latest).
+Use `Get-FileHash -Algorithm SHA256` to check the executable against its entry.
+If it matches, rename it to `fetchbase.exe` and move it to a directory on PATH.
+
 ## Install from source
 
 Use [Bun 1.5.0](https://bun.com/docs/installation) and Git. No Node.js
-installation is required. There is no published GitHub release yet.
+installation is required.
 
 ```sh
 git clone https://github.com/neves/fetchbase.git
