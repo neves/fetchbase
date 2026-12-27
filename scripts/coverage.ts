@@ -1,3 +1,4 @@
+import { createInstrumenter } from "istanbul-lib-instrument";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
@@ -5,6 +6,19 @@ import { createCoverageMap } from "istanbul-lib-coverage";
 
 const directory = mkdtempSync(join(tmpdir(), "fetchbase-coverage-"));
 try {
+  const sources = Array.from(
+    new Bun.Glob("src/**/*.ts").scanSync({ absolute: true }),
+  );
+  if (!sources.length) throw new Error("No source files found");
+  // Prepare sources once for all CLI subprocesses and the test runner.
+  const instrument = createInstrumenter({
+    esModules: true,
+    parserPlugins: ["typescript"],
+  });
+  const code: Record<string, string> = {};
+  for (const file of sources)
+    code[file] = instrument.instrumentSync(await Bun.file(file).text(), file);
+  await Bun.write(join(directory, "instrumented"), JSON.stringify(code));
   const run = Bun.spawnSync(
     [
       process.execPath,
@@ -27,10 +41,6 @@ try {
   })) {
     map.merge(await Bun.file(file).json());
   }
-  const sources = Array.from(
-    new Bun.Glob("src/**/*.ts").scanSync({ absolute: true }),
-  );
-  if (!sources.length) throw new Error("No source files found");
   for (const file of sources) {
     const name = relative(process.cwd(), file);
     if (!map.data[file]) throw new Error(`Missing coverage for ${name}`);

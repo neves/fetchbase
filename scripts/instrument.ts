@@ -1,27 +1,16 @@
 import { writeFileSync } from "node:fs";
-import { createInstrumenter } from "istanbul-lib-instrument";
 import type { CoverageMapData } from "istanbul-lib-coverage";
 
-const source = new Set(
-  new Bun.Glob("src/**/*.ts").scanSync({ absolute: true }),
-);
-const instrumenter = createInstrumenter({
-  esModules: true,
-  parserPlugins: ["typescript"],
-});
+const code: Record<string, string> = await Bun.file(
+  `${Bun.env.FETCHBASE_COVERAGE}/instrumented`,
+).json();
 
 Bun.plugin({
   name: "fetchbase-coverage",
   setup(build) {
-    build.onLoad({ filter: /\.ts$/ }, async ({ path }) => {
-      if (!source.has(path)) return;
-      return {
-        loader: "ts",
-        contents: instrumenter.instrumentSync(
-          await Bun.file(path).text(),
-          path,
-        ),
-      };
+    build.onLoad({ filter: /\.ts$/ }, ({ path }) => {
+      const contents = code[path];
+      if (contents !== undefined) return { loader: "ts", contents };
     });
   },
 });
