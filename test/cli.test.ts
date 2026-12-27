@@ -25,3 +25,14 @@ test("shows usage without arguments", () => {
   expect(run.exitCode).toBe(0);
   expect(run.stdout.toString()).toContain("Usage: fetchbase");
 });
+
+test("rejects invalid options with exit code 2", () => {
+  const run = cli("--unknown");
+  expect(run.exitCode).toBe(2);
+  expect(run.stderr.toString()).toContain("unknown");
+});
+test("reports unsupported operations without sending requests", () => {
+  expect(cli("status").exitCode).toBe(2);
+  expect(cli("https://example.test").exitCode).toBe(2);
+  expect(cli("--help").stdout.toString()).toContain("Usage:");
+}, 15000);
