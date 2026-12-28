@@ -1,28 +1,28 @@
 class Fetchbase < Formula
   desc "Collect HTTP responses in SQLite"
   homepage "https://github.com/neves/fetchbase"
-  version "0.0.3"
+  version "0.0.4"
   license "MIT"
 
   on_macos do
     on_arm do
       url "https://github.com/neves/fetchbase/releases/download/v#{version}/fetchbase-darwin-arm64", using: :nounzip
-      sha256 "7a53faa6598a1923847d46f00dc5ca89d30be93b755aa8d7866d5d99102acd8b"
+      sha256 "4a9f4a975ad213a0f2557dc893e2ad29cec2841617762dfb63e34e4eae1b54f6"
     end
     on_intel do
       url "https://github.com/neves/fetchbase/releases/download/v#{version}/fetchbase-darwin-x64", using: :nounzip
-      sha256 "d921fe2c3128fe608983bfd3a011aa2a65a5eca749d692f532f15d7153002e07"
+      sha256 "902f3ab03538eb8b1da0ef1dd72007c1f34aea2a351a609db3e2d34819959c92"
     end
   end
 
   on_linux do
     on_arm do
       url "https://github.com/neves/fetchbase/releases/download/v#{version}/fetchbase-linux-arm64", using: :nounzip
-      sha256 "8794c7286f60619f8df32df12b407da2f79cca22149dfcbc8fa6be09d7a4b58f"
+      sha256 "95113c84ed9dadfef2048bd94a6dbb77a1cea6343ef6bae677a53a4457a8a2ea"
     end
     on_intel do
       url "https://github.com/neves/fetchbase/releases/download/v#{version}/fetchbase-linux-x64", using: :nounzip
-      sha256 "ebfdd20b2ff3ed7c7055d3f1eba40c582ebee7913bcf3958973619f41cad5836"
+      sha256 "7849d70a18f586de99f0892ed81e69ca3e10d215200542b9d8b2896470626f45"
     end
   end
 
