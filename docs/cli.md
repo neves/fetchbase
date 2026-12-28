@@ -1,4 +1,4 @@
-# Fetchbase 0.0.2
+# Fetchbase 0.0.3
 
 This specification covers the first release. Only the v2.0 roadmap is deferred.
 
@@ -175,11 +175,11 @@ Use `resume --retry-uncertain` to explicitly requeue uncertain inputs or `resume
 Refresh a single stderr line every second. Reserve stdout for data and dry runs. Use fixed widths except for the final column.
 
 ```text
-DATE/TIME            ELAPSED      PROGRESS    REQ/S     AVG   RETRY        ETA  COMPLETED/TOTAL
-2026-12-27 15:30:00  01:10:00        42.00%     9.8   320ms      45   01:38:38  42000/100000
+DATE/TIME            ELAPSED        PROGRESS    REQ/S     AVG   RETRY          ETA  COMPLETED/TOTAL
+2026-12-27 15:30:00  05d19:08:29       42.00%     9.8   320ms      45   06d03:12:00  42000/100000
 ```
 
-Update JSON every second and at shutdown. States are `importing`, `running`, `waiting`, `paused`, `interrupted` and `completed`. Use `importing` while loading persistent inputs and `paused` after a requested stop.
+Update JSON every second and at shutdown. States are `importing`, `running`, `waiting`, `paused`, `interrupted` and `completed`. Use `importing` while loading persistent inputs and `paused` after a requested stop. Terminal elapsed and ETA clocks use `DDdHH:MM:SS` after 24 hours; shorter durations remain `HH:MM:SS`.
 The JSON snapshot includes `sqlite_size_bytes`, the current size of the main SQLite database file in bytes, and `sqlite_size`, the same size formatted for display.
 
 When only delayed retries remain, stay in `waiting` and display a countdown to the next attempt in the terminal. Do not mark the run complete while retries remain.
@@ -211,6 +211,17 @@ Calculate `percentage` as `100 * completed / total`. While stdin has an unknown 
 
 ## SQLite
 
+Fetchbase automatically upgrades older databases the first time it opens them
+for writing. The upgrade keeps saved results, queued work and persistent run
+settings together in one transaction. It then runs `VACUUM` once to return
+unused space to the filesystem. Allow temporary disk space for the rebuild.
+Keep a backup before upgrading if you need to use an older Fetchbase binary.
+Reading the progress file with `status` leaves the database untouched.
+
+Continue to query `requests` with SQLite. It exposes complete headers and
+bodies even when Fetchbase stores repeated headers and queued URL templates
+only once. Header reconstruction uses SQLite's built-in JSON functions.
+
 Stream stdin and persist the retry queue in SQLite for bounded memory and recovery after restart. Use one writer and reuse prepared statements. Commit every 100 records or one second, whichever comes first. Flush pending records on graceful shutdown. Measure throughput and memory under representative workloads.
 
 Use `journal_mode=WAL`, `synchronous=NORMAL`, `temp_store=MEMORY`, `cache_size=-65536` (64 MiB) and `mmap_size=268435456` (256 MiB). Power loss can discard recent transactions.
@@ -227,7 +238,7 @@ WHERE typeof(response_body) = 'text' AND json_valid(response_body);
 
 ## Releases
 
-Current version: `0.0.2`. Increment only the patch until the maintainer explicitly requests a minor release. Roadmap entries do not authorize version bumps.
+Current version: `0.0.3`. Increment only the patch until the maintainer explicitly requests a minor release. Roadmap entries do not authorize version bumps.
 
 Require 100% line, function and branch coverage before distribution builds. Use deterministic tests with local HTTP servers, temporary SQLite databases and simulated clocks.
 

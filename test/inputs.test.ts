@@ -28,7 +28,7 @@ test("streams arguments and stdin as trimmed keys, discarding blank lines", asyn
 test("keeps the unencoded key and escapes values only in URL placeholders", async () => {
   const value = "São Paulo/a?b=1&x";
   const expected = [
-    { key: value, url: url + "/S%C3%A3o%20Paulo%2Fa%3Fb%3D1%26x" },
+    { key: value, url: url + "/S%C3%A3o%20Paulo%2Fa%3Fb%3D1%26x", template },
   ];
   expect(await read([template, value])).toEqual(expected);
   expect(await read([template], [value])).toEqual(expected);
@@ -40,18 +40,18 @@ test("keeps the unencoded key and escapes values only in URL placeholders", asyn
   ]);
   expect(
     await read([template, "a"], [], { ...settings, url: "https://other/{}" }),
-  ).toEqual([{ key: "a", url: url + "/a" }]);
+  ).toEqual([{ key: "a", url: url + "/a", template }]);
 });
 test("fixed URL supports a templated body or header and direct single collection", async () => {
   expect(await read([url], ["a"], { headers: { "x-id": "{}" } })).toEqual([
-    { key: "a", url },
+    { key: "a", url, template: url },
   ]);
   expect(
     await read([url, "b"], [], { ...settings, data: '{"name":"{}"}' }),
-  ).toEqual([{ key: "b", url }]);
+  ).toEqual([{ key: "b", url, template: url }]);
   expect(await read([], [], { ...settings, url })).toEqual([{ key: url, url }]);
   expect(await read([], ["a"], { ...settings, url, data: "{}" })).toEqual([
-    { key: "a", url },
+    { key: "a", url, template: url },
   ]);
 });
 test("an empty JSON object alone is not an input template", async () => {

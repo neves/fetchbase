@@ -51,7 +51,7 @@ export async function manage(args: Arguments) {
       const progress = await Bun.file(output + ".json").json();
       await Bun.write(
         output + ".json",
-        JSON.stringify({ ...progress, status: "paused" }) + "\n",
+        JSON.stringify({ ...progress, status: "paused" }, null, 2) + "\n",
       );
     } catch (error) {
       if (!(error instanceof DatabaseBusy)) throw error;

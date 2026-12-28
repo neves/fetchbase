@@ -43,7 +43,7 @@ bun install --frozen-lockfile
 bun src/main.ts --version
 ```
 
-The last command should print `0.0.2`. To install the command for your user,
+The last command should print `0.0.3`. To install the command for your user,
 pack the local checkout and install the resulting archive.
 
 ```sh

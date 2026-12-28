@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { workQueue } from "../src/queue.ts";
+import { inputsFor } from "../src/inputs.ts";
 import { renderRequest } from "../src/requests.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -43,6 +44,34 @@ test("one attempt per key, including when overwriting an existing definitive res
   expect(overwrite.add(item("a"), true)).toBe(true);
   expect(overwrite.take(10)?.key).toBe("a");
 });
+test("stores fixed and templated URLs once and restores exact targets on restart", async () => {
+  using db = new Database(":memory:");
+  const prefix = "https://t.test/" + "x".repeat(4096);
+  const q = workQueue(db);
+  const keys = Array.from({ length: 100 }, (_, i) => "x /?" + i);
+  for (const url of [prefix, prefix + "/{}?k={}"]) {
+    const values = url === prefix ? keys : keys.map((k) => "é" + k);
+    for await (const input of inputsFor(
+      { headers: { "x-key": "{}" }, url },
+      [],
+      values,
+    )) {
+      q.add({ ...input, method: "GET" }, false);
+    }
+  }
+  const { bytes } = db
+    .query<{ bytes: number }, []>(
+      "SELECT page_count*page_size AS bytes FROM pragma_page_count,pragma_page_size",
+    )
+    .get()!;
+  expect(bytes).toBeLessThan(256 * 1024);
+  const next = workQueue(db);
+  for (let i = 0; i < 100; i++) expect(next.take(0)?.url).toBe(prefix);
+  expect(next.take(0)?.url).toBe(
+    prefix + "/%C3%A9x%20%2F%3F0?k=%C3%A9x%20%2F%3F0",
+  );
+});
+
 test("due retries and fresh inputs alternate without blocking new work", () => {
   using db = new Database(":memory:");
   const q = workQueue(db);

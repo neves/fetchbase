@@ -1,4 +1,5 @@
 import { Database, SQLiteError } from "bun:sqlite";
+import { ensureSchema } from "./schema.ts";
 
 export class DatabaseBusy extends Error {}
 
@@ -12,11 +13,14 @@ export function openDatabase(path: string) {
     const db = (database = new Database(path, { create: true, strict: true }));
     db.exec(`
       PRAGMA journal_mode=WAL;
+      PRAGMA foreign_keys=ON;
       PRAGMA synchronous=NORMAL;
-      PRAGMA temp_store=MEMORY;
       PRAGMA cache_size=-65536;
       PRAGMA mmap_size=268435456;
     `);
+    ensureSchema(db);
+    // Let SQLite spill migration sorts and the VACUUM copy to disk.
+    db.run("PRAGMA temp_store=MEMORY");
     return {
       db,
       [Symbol.dispose]() {

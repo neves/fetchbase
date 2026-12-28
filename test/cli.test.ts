@@ -99,7 +99,7 @@ function cli(...args: string[]) {
 
 test("prints the release version without starting a collection", () => {
   const run = cli("--version");
-  expect(run.stdout.toString()).toBe("0.0.2\n");
+  expect(run.stdout.toString()).toBe("0.0.3\n");
   expect(run.stderr.toString()).toBe("");
   expect(run.exitCode).toBe(0);
 });
@@ -208,6 +208,7 @@ test("foreground collection logs permanent errors, skips duplicates and saves a 
     expect(await new Response(proc.stdout).text()).toBe("");
     expect(await new Response(proc.stderr).text()).toContain("COMPLETED/TOTAL");
     const snapshot = Bun.file(join(cwd, "custom.json"));
+    expect((await snapshot.text()).startsWith('{\n  "timestamp"')).toBe(true);
     const status = await snapshot.json();
     expect(status).toMatchObject({
       status: "completed",

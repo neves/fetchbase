@@ -41,7 +41,7 @@ export function report(
     sqlite_size_bytes: databaseSize,
     sqlite_size: formatBytes(databaseSize),
   };
-  writeFileSync(output + ".json.tmp", JSON.stringify(snapshot) + "\n");
+  writeFileSync(output + ".json.tmp", JSON.stringify(snapshot, null, 2) + "\n");
   renameSync(output + ".json.tmp", output + ".json");
   process.stderr.write(
     "\r" + line(snapshot, databaseSize) + "\x1b[K" + (status ? "\n" : ""),

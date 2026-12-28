@@ -67,6 +67,59 @@ test("keeps HTTP metadata and SQL-queryable JSON without serializing credentials
   });
 });
 
+test("repeated headers stay compact and changing headers remain exact through the requests view", () => {
+  using db = new Database(":memory:");
+  const store = results(db);
+  const common = "x".repeat(4096);
+  const entry = sample("0");
+  entry.request.safeHeaders = { accept: common };
+  const expected = [];
+  for (let i = 0; i < 100; i++) {
+    const key = String(i);
+    const response = entry.response!;
+    response.headers = new Headers({
+      "x-common": common,
+      "x-counter": String(i),
+    });
+    if (i === 0) response.headers.set("x-optional", "base");
+    if (i === 99) response.headers.set("a-first", 'new "value"');
+    store.write({ ...entry, request: { ...entry.request, key } });
+    expected.push({
+      key,
+      request_headers: JSON.stringify({ accept: common }),
+      response_headers: JSON.stringify(Object.fromEntries(response.headers)),
+    });
+  }
+  expect(
+    db
+      .query(
+        "SELECT key,request_headers,response_headers FROM requests ORDER BY CAST(key AS INTEGER)",
+      )
+      .all(),
+  ).toEqual(expected);
+  // The unshared header strings alone would take more than 800 KiB.
+  const { bytes } = db
+    .query<{ bytes: number }, []>(
+      "SELECT page_count*page_size AS bytes FROM pragma_page_count,pragma_page_size",
+    )
+    .get()!;
+  expect(bytes).toBeLessThan(256 * 1024);
+});
+
+test("a response with no final URL still stores its exact headers", () => {
+  using db = new Database(":memory:");
+  const entry = sample("key");
+  entry.response!.url = "";
+  entry.response!.headers = new Headers({ "x-result": "value" });
+  results(db).write(entry);
+  expect(
+    db.query("SELECT final_url,response_headers FROM requests").get(),
+  ).toEqual({
+    final_url: "",
+    response_headers: '{"x-result":"value"}',
+  });
+});
+
 test("same key replaces the previous response, including a network failure", () => {
   using db = new Database(":memory:");
   const store = results(db);

@@ -1,7 +1,11 @@
 import { requestBody } from "./requests.ts";
 import type { Settings } from "./config.ts";
 
-export type Input = { key: string; url: string };
+export type Input = { key: string; url: string; template?: string };
+
+export function expandUrl(template: string, key: string) {
+  return template.replaceAll("{}", encodeURIComponent(key));
+}
 
 export async function* linesFromFile(path: string): AsyncGenerator<string> {
   const file = Bun.file(path);
@@ -47,9 +51,8 @@ export async function* inputsFor(
   for await (const value of source) {
     const key = value.trim();
     if (!key) continue;
-    yield {
-      key,
-      url: template ? url.replaceAll("{}", encodeURIComponent(key)) : key,
-    };
+    yield template
+      ? { key, url: expandUrl(url, key), template: url }
+      : { key, url: key };
   }
 }

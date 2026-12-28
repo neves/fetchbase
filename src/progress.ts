@@ -12,13 +12,12 @@ function human(seconds: number) {
   );
 }
 function clock(seconds: number) {
-  return [
-    Math.floor(seconds / 3600),
-    Math.floor((seconds / 60) % 60),
-    seconds % 60,
-  ]
+  const hours = Math.floor(seconds / 3600);
+  const time = [hours % 24, Math.floor((seconds / 60) % 60), seconds % 60]
     .map((n) => String(n).padStart(2, "0"))
     .join(":");
+  const days = Math.floor(hours / 24);
+  return days ? `${String(days).padStart(2, "0")}d${time}` : time;
 }
 
 export class Progress {
@@ -80,7 +79,7 @@ export class Progress {
 }
 
 export const heading =
-  "DATE/TIME            ELAPSED      PROGRESS    REQ/S     AVG   RETRY        ETA  COMPLETED/TOTAL  SQLITE";
+  "DATE/TIME            ELAPSED        PROGRESS    REQ/S     AVG   RETRY          ETA  COMPLETED/TOTAL  SQLITE";
 export function line(
   p: ReturnType<Progress["snapshot"]>,
   databaseSize: number,
@@ -91,12 +90,12 @@ export function line(
     p.status === "waiting" ? "  retry in " + p.retry_in_seconds + "s" : "";
   return [
     p.timestamp.slice(0, 19).replace("T", " "),
-    clock(p.elapsed_seconds).padStart(9),
+    clock(p.elapsed_seconds).padStart(11),
     percent.padStart(13),
     p.rps.toFixed(1).padStart(8),
     ((p.avg_duration_ms ?? 0) + "ms").padStart(7),
     String(p.retrying).padStart(7),
-    eta.padStart(10),
+    eta.padStart(11),
     " " + p.completed + "/" + (p.total ?? "?") + suffix,
     formatBytes(databaseSize).padStart(10),
   ].join(" ");

@@ -157,7 +157,6 @@ test("a broken stream is rejected after spilling", async () => {
 
 test("incomplete UTF-8 and unknown media types remain BLOBs after a schema migration", async () => {
   using db = new Database(":memory:");
-  const original = results(db);
   const url = "https://example.test/";
   const result = {
     request: request(url),
@@ -172,12 +171,15 @@ test("incomplete UTF-8 and unknown media types remain BLOBs after a schema migra
       body: Buffer.from("a"),
     },
   };
-  original.write(result);
-  db.exec("DROP VIEW requests; ALTER TABLE exchanges RENAME TO requests");
+  // Reproduce the original table before chunking introduced the view.
+  db.exec(`CREATE TABLE requests AS SELECT
+    'https://example.test/' AS key,1 AS timestamp,0 AS duration_ms,NULL AS public_ip,'GET' AS method,
+    'https://example.test/' AS url,'{}' AS request_headers,NULL AS request_body,
+    200 AS status,'https://example.test/' AS final_url,'{}' AS response_headers,
+    x'61' AS response_body,NULL AS error;
+    CREATE VIEW payloads AS SELECT hex(response_body) AS value FROM requests`);
   const store = results(db);
-  expect(
-    db.query("select hex(response_body) as value from requests").get(),
-  ).toEqual({ value: "61" });
+  expect(db.query("SELECT value FROM payloads").get()).toEqual({ value: "61" });
   const body = new FileBody();
   try {
     await Bun.write(body.path, Buffer.from([195]));

@@ -54,3 +54,13 @@ test("formats SQLite sizes across supported units", () => {
   expect(formatBytes(1024 ** 4)).toBe("1.0 TB");
   expect(formatBytes(1024 ** 5)).toBe("1024.0 TB");
 });
+
+test("formats elapsed and ETA with days while keeping the time of day", () => {
+  const progress = new Progress(0);
+  progress.importing = false;
+  progress.total = 2;
+  progress.completed = 1;
+  const output = line(progress.snapshot(500_909_000), 0);
+  expect(output.match(/05d19:08:29/g)).toHaveLength(2);
+  expect(line(progress.snapshot(3_661_000), 0)).toContain("01:01:01");
+});

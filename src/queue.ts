@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { recovery } from "./recovery.ts";
-import type { Input } from "./inputs.ts";
+import { expandUrl, type Input } from "./inputs.ts";
+import { targetStore } from "./metadata.ts";
 import { results, type Result } from "./results.ts";
 
 type Entry = Input & { method: string };
@@ -8,18 +9,13 @@ type Attempt = Entry & { attempt: number };
 
 export function workQueue(db: Database) {
   const store = results(db);
+  const target = targetStore(db);
   const policy = recovery();
   db.function("available_at", policy.available);
+  db.function("expand_url", expandUrl);
+  const urlSql = `CASE WHEN template_id IS NULL THEN coalesce(url,key)
+    ELSE expand_url((SELECT value FROM url_templates WHERE id=work.template_id),key) END`;
   db.exec(`
-    CREATE TABLE IF NOT EXISTS work (
-      key TEXT PRIMARY KEY NOT NULL,
-      url TEXT NOT NULL,
-      method TEXT NOT NULL,
-      state TEXT NOT NULL DEFAULT 'fresh',
-      due INTEGER NOT NULL DEFAULT 0,
-      attempt INTEGER NOT NULL DEFAULT 0
-    );
-    CREATE INDEX IF NOT EXISTS work_due ON work(state, due);
     CREATE TEMP TABLE IF NOT EXISTS seen (key TEXT PRIMARY KEY) WITHOUT ROWID;
     DELETE FROM seen;
     INSERT INTO seen SELECT key FROM work;
@@ -30,21 +26,26 @@ export function workQueue(db: Database) {
   `);
   const remember = db.query("INSERT OR IGNORE INTO seen VALUES (?)");
   const enqueue = db.query(`
-    INSERT OR IGNORE INTO work (key,url,method)
-    SELECT ?1,?2,?3 WHERE ?4 OR NOT EXISTS (SELECT 1 FROM requests WHERE key=?1)
+    INSERT OR IGNORE INTO work (key,url,template_id,method)
+    SELECT ?1,?2,?3,?4 WHERE ?5 OR NOT EXISTS (SELECT 1 FROM requests WHERE key=?1)
   `);
   const admit = db.transaction(
-    ({ key, url, method }: Entry, overwrite: boolean) => {
+    ({ key, url, template, method }: Entry, overwrite: boolean) => {
       if (!remember.run(key).changes) return "duplicate";
-      const target = URL.parse(url);
+      const parsed = URL.parse(url);
       if (
-        !target ||
-        !["http:", "https:"].includes(target.protocol) ||
-        target.username ||
-        target.password
+        !parsed ||
+        !["http:", "https:"].includes(parsed.protocol) ||
+        parsed.username ||
+        parsed.password
       )
         return "invalid";
-      return enqueue.run(key, url, method, Number(overwrite)).changes
+      return enqueue.run(
+        key,
+        ...target(key, url, template),
+        method,
+        Number(overwrite),
+      ).changes
         ? "added"
         : "skipped";
     },
@@ -53,10 +54,10 @@ export function workQueue(db: Database) {
   const claim = db.query<Attempt, [string, number]>(`
     UPDATE work SET state='active', attempt=attempt+1
     WHERE rowid = (
-      SELECT rowid FROM work WHERE state=?1 AND due<=?2 AND available_at(url)<=?2
+      SELECT rowid FROM work WHERE state=?1 AND due<=?2 AND available_at(${urlSql})<=?2
       ORDER BY due,rowid LIMIT 1
     )
-    RETURNING key,url,method,attempt
+    RETURNING key,${urlSql} AS url,method,attempt
   `);
   let preferRetry = true;
   function take(now: number) {
@@ -87,10 +88,10 @@ export function workQueue(db: Database) {
     "SELECT count(*) AS n FROM work WHERE state='uncertain'",
   );
   const ready = db.query(
-    "SELECT 1 FROM work WHERE state IN ('fresh','retry') AND due<=?1 AND available_at(url)<=?1 LIMIT 1",
+    `SELECT 1 FROM work WHERE state IN ('fresh','retry') AND due<=?1 AND available_at(${urlSql})<=?1 LIMIT 1`,
   );
   const due = db.query<{ due: number | null }, []>(
-    "SELECT min(max(due,available_at(url))) as due FROM work WHERE state IN ('fresh','retry')",
+    `SELECT min(max(due,available_at(${urlSql}))) as due FROM work WHERE state IN ('fresh','retry')`,
   );
   return {
     policy,
