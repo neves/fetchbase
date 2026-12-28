@@ -17,6 +17,11 @@ delay = 0
 # Global request starts per second. Unset means unlimited.
 # rps = 10
 
+# Optional progress updates. Set the URL to enable monitoring.
+# monitor-url = "https://monitor.example.com/status"
+# monitor-interval = 60
+# monitor-method = "POST"
+
 # Preview without sending requests. Unset means disabled.
 # dry-run = 1000
 

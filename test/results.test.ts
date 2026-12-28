@@ -1,3 +1,4 @@
+import * as fc from "fast-check";
 import { test, expect } from "bun:test";
 import { Database } from "bun:sqlite";
 import { renderRequest } from "../src/requests.ts";
@@ -153,29 +154,53 @@ test("same key replaces the previous response, including a network failure", () 
     },
   ]);
 });
-test("respects media type, preserves empty bodies, malformed UTF-8, BOM and binary bytes", () => {
+test("respects media type, preserves empty bodies, malformed UTF-8, BOM and binary bytes", async () => {
   using db = new Database(":memory:");
   const store = results(db);
-  for (const [type, bytes, storage] of [
-    ["application/xml", Buffer.from("<x/>"), "text"],
-    ["text/plain", Buffer.from([0xef, 0xbb, 0xbf, 65]), "text"],
-    ["text/plain", Buffer.from([0xc3, 0x28]), "blob"],
-    ["text/html", Buffer.from([0x61, 0, 0x62]), "text"],
-    ["image/png", Buffer.from("abc"), "blob"],
-    ["", Buffer.from([]), "blob"],
-    ["text/plain", Buffer.from(""), "text"],
-  ] satisfies [string, Buffer, string][]) {
-    const final = sample("input");
-    final.response!.body = bytes;
-    final.response!.headers = new Headers();
-    if (type) final.response!.headers.set("Content-Type", type);
-    store.write(final);
-    expect(
-      db
-        .query(
-          "SELECT typeof(response_body) AS storage,hex(response_body) AS bytes FROM requests",
-        )
-        .get(),
-    ).toEqual({ storage, bytes: bytes.toString("hex").toUpperCase() });
-  }
+
+  const bytes = fc.oneof(
+    fc.uint8Array(),
+    fc.string({ unit: "binary" }).map((s) => Buffer.from(s)),
+  );
+  const query = db.query(
+    "SELECT typeof(response_body) AS storage,hex(response_body) AS bytes FROM requests",
+  );
+  await fc.assert(
+    fc.property(
+      fc.constantFrom(
+        "application/xml",
+        "application/json",
+        "text/plain",
+        "text/html",
+        "image/png",
+        "",
+      ),
+      bytes,
+      (type, body) => {
+        const final = sample("input");
+        final.response!.body = body;
+        final.response!.headers = new Headers();
+        if (type) final.response!.headers.set("Content-Type", type);
+        store.write(final);
+        const buffer = Buffer.from(body);
+        const valid = Buffer.from(buffer.toString("utf8")).equals(buffer);
+        const text = type !== "" && type !== "image/png" && valid;
+        expect(query.get()).toEqual({
+          storage: text ? "text" : "blob",
+          bytes: buffer.toString("hex").toUpperCase(),
+        });
+      },
+    ),
+    {
+      examples: [
+        ["application/xml", Buffer.from("<x/>")],
+        ["text/plain", Buffer.from([0xef, 0xbb, 0xbf, 65])],
+        ["text/plain", Buffer.from([0xc3, 0x28])],
+        ["text/html", Buffer.from([0x61, 0, 0x62])],
+        ["image/png", Buffer.from("abc")],
+        ["", Buffer.from([])],
+        ["text/plain", Buffer.from("")],
+      ],
+    },
+  );
 });

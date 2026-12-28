@@ -3,12 +3,13 @@ import { ensureSchema } from "./schema.ts";
 
 export class DatabaseBusy extends Error {}
 
-export function openDatabase(path: string) {
+export function openDatabase(path: string, waitForShutdown = false) {
   // A separate SQLite transaction owns the OS lock for the entire run.
   // Committing a results batch must never release it or block status readers.
   const lock = new Database(path + "-lock");
   let database: Database | undefined;
   try {
+    if (waitForShutdown) lock.run("PRAGMA busy_timeout=45000");
     lock.run("BEGIN EXCLUSIVE");
     const db = (database = new Database(path, { create: true, strict: true }));
     db.exec(`

@@ -1,3 +1,4 @@
+import * as fc from "fast-check";
 import { expect, test, jest } from "bun:test";
 import { schedule, simulate } from "../src/scheduler.ts";
 
@@ -28,14 +29,70 @@ test("worker delay follows completion and starts respect the global rate", async
 });
 
 test("simulation ranges from half to one and a half times the base and zero is immediate", async () => {
-  const waits: number[] = [];
-  const sleep = async (ms: number) => {
-    waits.push(ms);
-  };
-  await simulate(1000, () => 0, sleep);
-  await simulate(1000, () => 1, sleep);
-  await simulate(0, () => 1, sleep);
-  expect(waits).toEqual([500, 1500]);
+  await fc.assert(
+    fc.property(
+      fc.nat(60000),
+      fc.double({ min: 0, max: 1, noNaN: true }),
+      async (base, random) => {
+        const waits: number[] = [];
+        await simulate(
+          base,
+          () => random,
+          async (ms) => {
+            waits.push(ms);
+          },
+        );
+        if (base) {
+          expect(waits).toHaveLength(1);
+          expect(waits[0]).toBeCloseTo(base / 2 + base * random, 8);
+        } else expect(waits).toEqual([]);
+      },
+    ),
+    {
+      examples: [
+        [1000, 0],
+        [1000, 1],
+        [0, 1],
+      ],
+    },
+  );
+});
+
+test("dispatch respects both per-worker availability and global spacing", () => {
+  return fc.assert(
+    fc.property(
+      fc.nat(30),
+      fc.integer({ min: 1, max: 6 }),
+      fc.nat(500),
+      fc.constantFrom(undefined, 1, 2, 5, 10, 100),
+      async (count, parallel, delay, rps) => {
+        let now = 0;
+        const starts: number[] = [];
+        const items = Array.from({ length: count }, (_, i) => i);
+        await schedule(
+          items,
+          { parallel, delay, rps },
+          async (i) => {
+            expect(i).toBe(starts.length);
+            const workerReady =
+              i < parallel ? 0 : starts[i - parallel]! + delay;
+            const rateReady = i && rps ? starts[i - 1]! + 1000 / rps : 0;
+            expect(now).toBe(
+              Math.max(workerReady, rateReady, starts.at(-1) ?? 0),
+            );
+            starts.push(now);
+          },
+          {
+            now: () => now,
+            sleep: async (ms) => {
+              now += ms;
+            },
+          },
+        );
+        expect(starts).toHaveLength(count);
+      },
+    ),
+  );
 });
 
 test("a worker failure stops dispatch and drains other workers", async () => {

@@ -1,4 +1,4 @@
-# Fetchbase 0.0.6
+# Fetchbase 0.0.7
 
 This specification covers the first release. Only the v2.0 roadmap is deferred.
 
@@ -71,6 +71,9 @@ Write results to `fetchbase.sqlite`, progress to `fetchbase.json` and errors to 
 | `--upgrade`   | —     |
 | `--config`    | `-c`  |
 | `--persist`   | —     |
+| `--monitor-url` | — |
+| `--monitor-interval` | — |
+| `--monitor-method` | — |
 
 ## Configuration
 
@@ -199,9 +202,44 @@ fetchbase resume --skip-uncertain
 
 Use `-o` or `-c` to select a collection for any management command. `status` reads progress without taking the writer lock. With `--watch`, refresh the fixed-width terminal display every second. Ctrl+C exits only the viewer.
 
-`stop` gracefully stops the service and disables automatic startup while preserving its queue and configuration. `resume` re-enables automatic startup and continues the saved queue in the background without requiring the original input after a completed import.
+`stop` asks the active collection to stop dispatching requests and waits for
+the writer to release its lock (up to 45 seconds). Active requests finish
+and results are flushed first. A persistent worker pauses and disables
+automatic startup while preserving its queue and configuration. A foreground
+run exits as interrupted, just as it would on Ctrl+C. `resume` re-enables automatic startup and continues the saved queue in the background without requiring the original input after a completed import.
 
 Use `resume --retry-uncertain` to explicitly requeue uncertain inputs or `resume --skip-uncertain` to skip them without resending. Reject both flags together. Plain `resume` preserves unresolved entries and continues other work. Keep unresolved entries visible in status and exclude them from completed results until resolved.
+
+## Remote monitoring
+
+Set `--monitor-url` to send the same JSON shown by `fetchbase status` to an
+HTTP or HTTPS endpoint. By default Fetchbase sends a POST every 60 seconds.
+Use a positive whole number of seconds for `--monitor-interval` and POST,
+PUT or PATCH for `--monitor-method`.
+
+```sh
+fetchbase --monitor-url https://monitor.example.com/status \
+  --monitor-interval 15 --monitor-method PATCH -i urls.txt
+```
+
+The equivalent collection settings go before `[headers]` in the TOML file.
+
+```toml
+monitor-url = "https://monitor.example.com/status"
+monitor-interval = 15
+monitor-method = "PATCH"
+```
+
+The first update goes out after one interval during collection. Fetchbase
+also sends a final update on completion, pause or graceful interruption,
+even for short runs. Persistent workers read these settings on each start.
+Dry runs and the initial persistent import send no updates.
+
+Monitoring uses `Content-Type: application/json` and does not forward collection
+headers or follow redirects. Keep secrets out of the URL because persistent
+runs save it in TOML. Delivery failures produce a warning and collection
+continues. Each delivery times out after five seconds or one interval,
+whichever is shorter.
 
 ## Progress
 
@@ -272,7 +310,7 @@ WHERE typeof(response_body) = 'text' AND json_valid(response_body);
 
 ## Releases
 
-Current version: `0.0.6`. Increment only the patch until the maintainer explicitly requests a minor release. Roadmap entries do not authorize version bumps.
+Current version: `0.0.7`. Increment only the patch until the maintainer explicitly requests a minor release. Roadmap entries do not authorize version bumps.
 
 Require 100% line, function and branch coverage before distribution builds. Use deterministic tests with local HTTP servers, temporary SQLite databases and simulated clocks.
 

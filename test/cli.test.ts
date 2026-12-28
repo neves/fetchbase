@@ -1,3 +1,4 @@
+import * as fc from "fast-check";
 import { chmodSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { test, expect } from "bun:test";
@@ -5,13 +6,14 @@ import { join } from "node:path";
 import { formatBytes } from "../src/progress.ts";
 import { Database } from "bun:sqlite";
 
-function command() {
+function command(...options: string[]) {
   const preload = Bun.env.FETCHBASE_COVERAGE
     ? ["--preload", join(import.meta.dir, "../scripts/instrument.ts")]
     : [];
   return [
     process.execPath,
     ...preload,
+    ...options,
     join(import.meta.dir, "../src/main.ts"),
   ];
 }
@@ -20,21 +22,37 @@ test("--input reads the file and takes precedence over stdin", async () => {
   const cwd = mkdtempSync(join(tmpdir(), "input-file-"));
   const path = join(cwd, "values.txt");
   try {
-    await Bun.write(path, " a \na\nb\n");
-    const proc = Bun.spawn(
-      [...command(), "--dry-run=0", "-i", path, "https://example.test/{}"],
-      {
-        cwd,
-        stdin: Buffer.from("ignored\n"),
-        stderr: "pipe",
-      },
+    await fc.assert(
+      fc.property(
+        fc.array(
+          fc.constantFrom(" a ", "b", " ", "", "é", "a/b", "?", "#", "$&"),
+          { minLength: 1, maxLength: 15 },
+        ),
+        async (lines) => {
+          await Bun.write(path, lines.join("\n") + "\n");
+          const proc = Bun.spawnSync(
+            [
+              ...command(),
+              "--dry-run=0",
+              "-i",
+              path,
+              "https://example.test/{}",
+            ],
+            { cwd, stdin: Buffer.from("ignored\n") },
+          );
+          expect(proc.exitCode, proc.stderr.toString()).toBe(0);
+          const keys = new Set(lines.map((s) => s.trim()).filter(Boolean));
+          const requests: string[] =
+            proc.stdout.toString().match(/^GET .+$/gm) ?? [];
+          expect(requests).toEqual(
+            [...keys].map(
+              (key) => "GET /" + encodeURIComponent(key) + " HTTP/1.1",
+            ),
+          );
+        },
+      ),
+      { numRuns: 10, examples: [[[" a ", "a", "b"]], [[""]]] },
     );
-    expect(await proc.exited).toBe(0);
-    const output = await new Response(proc.stdout).text();
-    expect(output.match(/^GET .+$/gm)).toEqual([
-      "GET /a HTTP/1.1",
-      "GET /b HTTP/1.1",
-    ]);
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
@@ -128,7 +146,7 @@ function cli(...args: string[]) {
 
 test("prints the release version without starting a collection", () => {
   const run = cli("--version");
-  expect(run.stdout.toString()).toBe("0.0.6\n");
+  expect(run.stdout.toString()).toBe("0.0.7\n");
   expect(run.stderr.toString()).toBe("");
   expect(run.exitCode).toBe(0);
 });
@@ -171,6 +189,8 @@ test("dry runs preview each stdin key once without traffic or output files", asy
       [
         ...command(),
         "--dry-run=0",
+        "--monitor-url",
+        server.url + "status",
         "-H",
         "Authorization: secret",
         server.url + "{}",
@@ -281,6 +301,31 @@ test("foreground collection logs permanent errors, skips duplicates and saves a 
   }
 });
 
+function timedCli(cwd: string, ip: string, ...args: string[]) {
+  return Bun.spawn(
+    [...command("--preload", join(import.meta.dir, "cli-clock.ts")), ...args],
+    {
+      cwd,
+      env: { ...Bun.env, HOME: cwd, PATH: cwd, FETCHBASE_IP_URL: ip },
+      stderr: "pipe",
+      ipc() {},
+    },
+  );
+}
+
+async function waitForFile(path: string, present = true) {
+  const deadline = performance.now() + 3000;
+  while ((await Bun.file(path).exists()) !== present) {
+    if (performance.now() > deadline)
+      throw Error(
+        "Timed out waiting for " +
+          path +
+          (present ? " to appear" : " to disappear"),
+      );
+    await Bun.sleep(5);
+  }
+}
+
 test("Ctrl+C cancels waits, reports interrupted and preserves retry work", async () => {
   const cwd = mkdtempSync(join(tmpdir(), "interrupt-"));
   using server = Bun.serve({
@@ -290,8 +335,10 @@ test("Ctrl+C cancels waits, reports interrupted and preserves retry work", async
         ? new Response("192.0.2.1")
         : new Response("later", { status: 503 }),
   });
-  await using proc = launch(cwd, server.url + "ip", server.url.href);
+  await using proc = timedCli(cwd, server.url + "ip", server.url.href);
   try {
+    await waitForFile(join(cwd, "fetchbase.errors.jsonl"));
+    proc.send("tick");
     const reader = proc.stderr.getReader();
     let output = "";
     while (!output.includes("retry in")) {
@@ -571,9 +618,16 @@ test.skipIf(process.platform !== "linux")(
         await start("--persist", "-o", "custom", server.url + "{}", "a", "b")
           .exited,
       ).toBe(0);
-      await using run = start("--worker", base);
+      await using run = timedCli(cwd, server.url + "ip", "--worker", base);
       await active.promise;
-      await using viewer = start("status", "--watch", "-o", "custom");
+      await using viewer = timedCli(
+        cwd,
+        server.url + "ip",
+        "status",
+        "--watch",
+        "-o",
+        "custom",
+      );
       const reader = viewer.stderr.getReader();
       let output = "";
       while (!output.includes(" uncertain ")) {
@@ -583,10 +637,14 @@ test.skipIf(process.platform !== "linux")(
       }
       expect(output).toContain("COMPLETED/TOTAL");
       viewer.kill("SIGINT");
-      await viewer.exited;
+      expect(await viewer.exited).toBe(0);
       expect(run.exitCode).toBeNull();
-      const stop = start("stop", "-o", "custom");
-      await Bun.sleep(1300);
+      await using stop = start("stop", "-o", "custom");
+      await waitForFile(base + ".stop");
+      run.send("tick");
+      // Once the worker consumes the marker it must drain the active request.
+      await waitForFile(base + ".stop", false);
+      expect(stop.exitCode).toBeNull();
       release.resolve();
       expect(await stop.exited).toBe(0);
       expect(await run.exited).toBe(0);
@@ -637,6 +695,14 @@ test.skipIf(process.platform !== "linux")(
       using db = new Database(base + ".sqlite");
       db.run("UPDATE work SET state='active'");
       const state = () => db.query("select state from work").get();
+      // A worker can exit for a scheduled restart before consuming the marker.
+      using lock = new Database(base + ".sqlite-lock");
+      lock.run("BEGIN EXCLUSIVE");
+      await using stopping = start("stop", "-o", base);
+      await waitForFile(base + ".stop");
+      lock.run("ROLLBACK");
+      expect(await stopping.exited).toBe(0);
+      expect(await Bun.file(base + ".stop").exists()).toBe(false);
       expect(await start("stop", "-o", base).exited).toBe(0);
       expect(await start("stop", "-o", base).exited).toBe(0);
       expect(await start("resume", "-o", base).exited).toBe(0);
@@ -657,6 +723,7 @@ test.skipIf(process.platform !== "linux")(
       rmSync(cwd, { recursive: true, force: true });
     }
   },
+  15000,
 );
 
 test("a missing credential fails before a foreground POST can be claimed", async () => {
@@ -676,6 +743,168 @@ test("a missing credential fails before a foreground POST can be claimed", async
       "FETCHBASE_NOT_SET_TEST",
     );
     expect(readdirSync(cwd)).toEqual([]);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test("sends progress and final status without collection credentials even after monitor failures", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "monitor-"));
+  const active = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const deliveries: {
+    method: string;
+    auth: string | null;
+    type: string | null;
+    body: unknown;
+  }[] = [];
+  using server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(req) {
+      const path = new URL(req.url).pathname;
+      if (path === "/status") {
+        deliveries.push({
+          method: req.method,
+          auth: req.headers.get("authorization"),
+          type: req.headers.get("content-type"),
+          body: await req.json(),
+        });
+        release.resolve();
+        return deliveries.length === 1
+          ? new Response("", { status: 503 })
+          : new Response(null, { status: 204 });
+      }
+      if (path === "/data") {
+        active.resolve();
+        await release.promise;
+      }
+      return new Response("ok");
+    },
+  });
+  try {
+    await using proc = timedCli(
+      cwd,
+      server.url + "ip",
+      "--monitor-url",
+      server.url + "status",
+      "--monitor-interval",
+      "1",
+      "--monitor-method",
+      "PATCH",
+      "-H",
+      "Authorization: Bearer private",
+      server.url + "data",
+    );
+    await active.promise;
+    proc.send("tick");
+    expect(await proc.exited).toBe(0);
+    expect(deliveries).toEqual([
+      {
+        method: "PATCH",
+        auth: null,
+        type: "application/json",
+        body: expect.objectContaining({ status: "running", active: 1 }),
+      },
+      {
+        method: "PATCH",
+        auth: null,
+        type: "application/json",
+        body: await Bun.file(join(cwd, "fetchbase.json")).json(),
+      },
+    ]);
+  } finally {
+    release.resolve();
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test("a short run posts its final status and tolerates a rejected redirect", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "monitor-"));
+  const methods: string[] = [];
+  using server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(req) {
+      if (new URL(req.url).pathname === "/status") {
+        methods.push(req.method);
+        return Response.redirect(new URL("/other", req.url), 307);
+      }
+      return new Response("ok");
+    },
+  });
+  try {
+    const proc = Bun.spawn(
+      [
+        ...command(),
+        "--monitor-url",
+        server.url + "status",
+        server.url + "data",
+      ],
+      {
+        cwd,
+        env: { ...Bun.env, FETCHBASE_IP_URL: server.url + "ip" },
+        stderr: "pipe",
+      },
+    );
+    expect(await proc.exited).toBe(0);
+    expect(methods).toEqual(["POST"]);
+    expect(await new Response(proc.stderr).text()).toContain(
+      "Could not send status to monitor",
+    );
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test("stop interrupts a foreground run during a long worker delay", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "stop-"));
+  const active = Promise.withResolvers<void>();
+  using server = Bun.serve({
+    port: 0,
+    fetch(req) {
+      if (req.url.endsWith("/data")) active.resolve();
+      return new Response("ok");
+    },
+  });
+  try {
+    await using run = timedCli(
+      cwd,
+      server.url + "ip",
+      "--delay",
+      "60000",
+      server.url + "data",
+      server.url + "next",
+    );
+    await active.promise;
+    await using stop = launch(cwd, server.url + "ip", "stop");
+    await waitForFile(join(cwd, "fetchbase.stop"));
+    run.send("tick");
+    expect(await stop.exited).toBe(0);
+    expect(
+      await Promise.race([
+        run.exited,
+        Bun.sleep(1600).then(() => "still running"),
+      ]),
+    ).toBe(130);
+    expect(await Bun.file(join(cwd, "fetchbase.json")).json()).toMatchObject({
+      status: "interrupted",
+      completed: 1,
+      pending: 1,
+    });
+    expect(await Bun.file(join(cwd, "fetchbase.stop")).exists()).toBe(false);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test("stop reports a corrupt database without signaling a worker", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "stop-invalid-"));
+  try {
+    await Bun.write(join(cwd, "fetchbase.sqlite"), "invalid database content");
+    const stop = launch(cwd, "http://127.0.0.1:1", "stop");
+    expect(await stop.exited).toBe(2);
+    expect(await Bun.file(join(cwd, "fetchbase.stop")).exists()).toBe(false);
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }

@@ -1,3 +1,4 @@
+import * as fc from "fast-check";
 import { expect, test } from "bun:test";
 import { renderRequest, preview } from "../src/requests.ts";
 
@@ -75,11 +76,73 @@ test("rejects invalid targets and header injection without revealing values", ()
     ),
   ).toThrow("Invalid header");
 });
-test("escapes fields in a JSON body even without an explicit media type", () => {
-  const request = renderRequest(input, {
-    ...settings,
-    method: "POST",
-    data: '{"key":"{}"}',
-  });
-  expect(JSON.parse(request.body!)).toEqual({ key: input.key });
+
+test("JSON string placeholders round-trip any key and leave empty objects intact", () => {
+  return fc.assert(
+    fc.property(fc.string({ unit: "binary" }), (key) => {
+      const profiles: Record<string, string>[] = [
+        {},
+        { "content-type": "Application/JSON; charset=utf-8" },
+      ];
+      for (const headers of profiles) {
+        const request = renderRequest(
+          { key, url },
+          { method: "POST", headers, data: '[{},{"key":"{}","pair":"{}:{}"}]' },
+        );
+        expect(JSON.parse(request.body!)).toEqual([
+          {},
+          { key, pair: key + ":" + key },
+        ]);
+      }
+      expect(
+        renderRequest({ key, url }, { ...settings, data: "key={}" }).body,
+      ).toBe("key=" + key);
+    }),
+    { examples: [[input.key], ["\n\0${TOKEN}{}"]] },
+  );
+});
+
+test("header values stay literal and credentials stay out of previews", () => {
+  return fc.assert(
+    fc.property(
+      fc.string(),
+      fc.string(),
+      fc.constantFrom(
+        "authorization",
+        "proxy-authorization",
+        "cookie",
+        "set-cookie",
+        "x-api-key",
+      ),
+      fc.constantFrom("\r", "\n", "\0"),
+      (key, value, name, control) => {
+        const config = {
+          ...settings,
+          headers: {
+            [name]: "{}",
+            "x-public": "{}",
+            "x-private": "Bearer ${TOKEN}",
+          },
+        };
+        const secret = "secret-" + value;
+        const req = renderRequest({ key, url }, config, { TOKEN: secret });
+        expect(req.headers).toMatchObject({
+          [name]: key,
+          "x-public": key,
+          "x-private": "Bearer " + secret,
+        });
+        expect(req.safeHeaders).toMatchObject({
+          [name]: "[redacted]",
+          "x-public": key,
+          "x-private": "[redacted]",
+        });
+        expect(() =>
+          renderRequest({ key: key + control, url }, config),
+        ).toThrow("Invalid header");
+        expect(() =>
+          renderRequest({ key, url }, config, { TOKEN: secret + control }),
+        ).toThrow("Invalid header");
+      },
+    ),
+  );
 });

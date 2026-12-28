@@ -1,3 +1,4 @@
+import * as fc from "fast-check";
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { workQueue } from "../src/queue.ts";
@@ -117,4 +118,51 @@ test("restart preserves deadlines, retries safe requests and isolates uncertain 
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
+});
+
+test("restart retries only idempotent claims and preserves fresh work", () => {
+  const method = fc.constantFrom(
+    "GET",
+    "HEAD",
+    "DELETE",
+    "PUT",
+    "OPTIONS",
+    "TRACE",
+    "POST",
+    "PATCH",
+  );
+  return fc.assert(
+    fc.property(
+      fc.array(method, { maxLength: 20 }),
+      fc.nat(20),
+      (entries, limit) => {
+        using db = new Database(":memory:");
+        const queue = workQueue(db);
+        const jobs = entries.map((method, i) => item(String(i), method));
+        const count = Math.min(limit, jobs.length);
+        for (const job of jobs) {
+          expect(queue.admit(job, false)).toBe("added");
+          expect(queue.admit(job, true)).toBe("duplicate");
+        }
+        const expected = new Map<string, number>();
+        for (const [i, job] of jobs.entries()) {
+          if (i >= count) expected.set(job.key, 1);
+          else {
+            expect(queue.take(0)?.key).toBe(job.key);
+            if (!["POST", "PATCH"].includes(job.method))
+              expected.set(job.key, 2);
+          }
+        }
+        const resumed = workQueue(db);
+        expect(resumed.uncertain()).toBe(jobs.length - expected.size);
+        for (let job = resumed.take(0); job; job = resumed.take(0)) {
+          expect(expected.get(job.key)).toBe(job.attempt);
+          expect(job).toMatchObject(jobs[Number(job.key)]!);
+          expected.delete(job.key);
+        }
+        expect(expected.size).toBe(0);
+      },
+    ),
+    { numRuns: 40 },
+  );
 });

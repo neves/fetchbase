@@ -17,6 +17,9 @@ const keys = new Set([
   "parallel",
   "delay",
   "rps",
+  "monitor-url",
+  "monitor-method",
+  "monitor-interval",
   "dry-run",
   "persist",
   "overwrite",
@@ -128,6 +131,38 @@ export async function loadSettings(
   return settings;
 }
 
+function monitorSettings(
+  file: Record<string, unknown>,
+  values: Arguments["values"],
+) {
+  const url = text("monitor-url", values["monitor-url"] ?? file["monitor-url"]);
+  const method = text(
+    "monitor-method",
+    values["monitor-method"] ?? file["monitor-method"],
+  )?.toUpperCase();
+  const interval = quantity(
+    "monitor-interval",
+    values["monitor-interval"],
+    file["monitor-interval"],
+  );
+  if (method && !["POST", "PUT", "PATCH"].includes(method))
+    throw Error("Expected POST, PUT or PATCH for monitor-method");
+  if (interval === 0) throw Error("monitor-interval must be positive");
+  if (!url) {
+    if (method || interval) throw Error("Missing monitor-url");
+    return;
+  }
+  const target = URL.parse(url);
+  if (
+    !target ||
+    !["http:", "https:"].includes(target.protocol) ||
+    target.username ||
+    target.password
+  )
+    throw Error("Invalid HTTP monitor-url");
+  return { url, method: method ?? "POST", interval: interval ?? 60 };
+}
+
 function parseSettings(
   output: string,
   file: Record<string, unknown>,
@@ -161,6 +196,7 @@ function parseSettings(
     rps: quantity("rps", values.rps, file.rps),
     delay: quantity("delay", values.delay, file.delay) ?? 0,
     overwrite: flag(values.overwrite ?? file.overwrite ?? false),
+    monitor: monitorSettings(file, values),
     dryRun,
     persist,
   };
@@ -179,9 +215,14 @@ export async function persistentSettings(output: string) {
 }
 
 export function writeSettings(settings: Settings) {
-  const { output, dryRun, ...config } = settings;
+  const { output, dryRun, monitor, ...config } = settings;
   const path = output + ".toml";
-  const contents = Bun.TOML.stringify(config);
+  const contents = Bun.TOML.stringify({
+    ...config,
+    "monitor-url": monitor?.url,
+    "monitor-method": monitor?.method,
+    "monitor-interval": monitor?.interval,
+  });
   const previous = existsSync(path) ? readFileSync(path) : undefined;
   if (previous?.toString() === contents) return;
   const tmp = path + "." + Bun.randomUUIDv7() + ".tmp";

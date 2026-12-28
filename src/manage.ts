@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { existsSync, statSync } from "node:fs";
+import { existsSync, statSync, rmSync } from "node:fs";
 import type { Arguments } from "./arguments.ts";
 import { fileCheckpoint } from "./file-input.ts";
 import { resumeSettings } from "./run-config.ts";
@@ -44,19 +44,30 @@ export async function manage(args: Arguments) {
   if (!existsSync(path)) throw Error("No saved run");
   const svc = registration(output);
   if (args.command === "stop") {
+    const marker = output + ".stop";
+    let requested = false;
+    let lock;
     try {
-      using writer = openDatabase(path);
-      if (!savedRun(writer.db)) throw Error("No saved run");
-      if (existsSync(svc.path)) await svc.remove();
-      const progress = await Bun.file(output + ".json").json();
-      await Bun.write(
-        output + ".json",
-        JSON.stringify({ ...progress, status: "paused" }, null, 2) + "\n",
-      );
+      lock = openDatabase(path);
     } catch (error) {
       if (!(error instanceof DatabaseBusy)) throw error;
-      await Bun.write(output + ".stop", "");
+      requested = true;
+      await Bun.write(marker, "");
+      // The worker holds this lock through the final report and service removal.
+      lock = openDatabase(path, true);
     }
+    using writer = lock;
+    if (requested) {
+      rmSync(marker, { force: true });
+      if (!existsSync(svc.path)) return;
+    }
+    if (!savedRun(writer.db)) throw Error("No saved run");
+    if (existsSync(svc.path)) await svc.remove(true);
+    const progress = await Bun.file(output + ".json").json();
+    await Bun.write(
+      output + ".json",
+      JSON.stringify({ ...progress, status: "paused" }, null, 2) + "\n",
+    );
     return;
   }
   {

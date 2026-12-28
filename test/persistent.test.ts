@@ -1,3 +1,4 @@
+import * as fc from "fast-check";
 import { afterEach, test, expect } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -418,4 +419,90 @@ test("counting can stop early and a failed count leaves byte progress available"
     await Bun.sleep(5);
   await retry[Symbol.asyncDispose]();
   expect(progress.snapshot().total).toBe(1);
+});
+
+test("a worker reloads monitoring options from the collection TOML", async () => {
+  const settings = await temporarySettings([
+    "--persist",
+    "--monitor-url",
+    "https://example.org/status",
+    "--monitor-method",
+    "PUT",
+    "--monitor-interval",
+    "2",
+  ]);
+  using writer = openDatabase(settings.output + ".sqlite");
+  await importRun(writer.db, settings, ["https://example.org"], []);
+  expect(
+    (await resumeSettings(settings.output, savedRun(writer.db)!.requestId))
+      .monitor,
+  ).toEqual(settings.monitor);
+});
+
+test("file imports collect each distinct trimmed key once across checkpoints", () => {
+  const key = fc.constantFrom(
+    "",
+    " ",
+    "a",
+    " é ",
+    "a/b",
+    "x?y",
+    "💾",
+    "{}",
+    "$&",
+  );
+  return fc.assert(
+    fc.property(
+      fc.array(key, { minLength: 65, maxLength: 150 }),
+      fc.constantFrom("\n", "\r\n"),
+      fc.integer({ min: 1, max: 4 }),
+      async (lines, separator, parallel) => {
+        using db = new Database(":memory:");
+        const settings = await temporarySettings([
+          "--persist",
+          "-p",
+          String(parallel),
+        ]);
+        settings.input = settings.output + ".txt";
+        const contents = lines.join(separator);
+        await Bun.write(settings.input, contents);
+        await importRun(db, settings, ["https://example.test/{}"], []);
+        const expected = new Set(lines.map((s) => s.trim()).filter(Boolean));
+        const sent: string[] = [];
+        const progress = new Progress();
+        await collect(db, settings, [], {
+          progress,
+          send: async (request) => {
+            sent.push(request.key);
+            expect(decodeURIComponent(request.target.pathname.slice(1))).toBe(
+              request.key,
+            );
+            return {
+              request,
+              ip: null,
+              timestamp: 0,
+              duration: 1,
+              error: null,
+              response: {
+                url: request.target.href,
+                status: 200,
+                body: Buffer.alloc(0),
+                headers: new Headers(),
+              },
+            };
+          },
+        });
+        expect(sent.sort()).toEqual([...expected].sort());
+        expect(progress.snapshot()).toMatchObject({
+          total: expected.size,
+          completed: expected.size,
+          pending: 0,
+        });
+        expect(db.query("SELECT offset FROM file_input").get()).toEqual({
+          offset: Buffer.byteLength(contents),
+        });
+      },
+    ),
+    { numRuns: 15 },
+  );
 });

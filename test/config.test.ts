@@ -1,3 +1,4 @@
+import * as fc from "fast-check";
 import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -176,4 +177,105 @@ test("both selectors read only the chosen collection and derive its output stem"
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("monitoring is opt-in and defaults to POST every minute", async () => {
+  expect((await configured(null)).monitor).toBeUndefined();
+  const url = "https://example.org/status";
+  expect((await configured(null, "--monitor-url", url)).monitor).toEqual({
+    url,
+    method: "POST",
+    interval: 60,
+  });
+});
+
+test("monitor settings are independent of collection requests and CLI overrides TOML", async () => {
+  const file =
+    'monitor-url="http://localhost/status"\nmonitor-method="put"\nmonitor-interval=10';
+  expect((await configured(file)).monitor).toMatchObject({
+    method: "PUT",
+    interval: 10,
+  });
+  expect(
+    await configured(
+      file,
+      "--monitor-method",
+      "PATCH",
+      "--monitor-interval",
+      "3",
+    ),
+  ).toMatchObject({ method: "GET", monitor: { method: "PATCH", interval: 3 } });
+});
+
+for (const option of [
+  'monitor-url="invalid"',
+  'monitor-url="file:///tmp"',
+  'monitor-url="http://:b@example.org"',
+  'monitor-url="http://a@example.org"',
+  'monitor-method="GET"',
+  "monitor-interval=0",
+  "monitor-interval=1.5",
+  'monitor-method="PUT"',
+  "monitor-interval=3",
+]) {
+  test(
+    "rejects invalid or incomplete monitoring settings: " + option,
+    async () => {
+      await expect(configured(option)).rejects.toThrow("monitor");
+    },
+  );
+}
+
+test("CLI limits and headers override only matching TOML settings", () => {
+  const limits = fc.record({
+    parallel: fc.integer({ min: 1, max: 500 }),
+    delay: fc.nat(60000),
+    rps: fc.integer({ min: 1, max: 10000 }).map((n) => n / 10),
+  });
+  return fc.assert(
+    fc.property(
+      limits,
+      limits,
+      fc.subarray(["parallel", "delay", "rps"] as const),
+      fc.string(),
+      async (file, cli, names, tag) => {
+        const expected = { ...file };
+        for (const name of names) expected[name] = cli[name];
+        const settings = await configured(
+          Bun.TOML.stringify({
+            ...file,
+            headers: { "X-Tag": "old", Accept: "text/plain" },
+          }),
+          ...names.map((name) => "--" + name + "=" + cli[name]),
+          "--header=x-TAG: " + tag,
+        );
+        expect(settings).toMatchObject({
+          ...expected,
+          headers: { "x-tag": tag.trim(), accept: "text/plain" },
+        });
+      },
+    ),
+    { numRuns: 40 },
+  );
+});
+
+test("invalid numeric overrides cannot fall back to a valid file value", () => {
+  return fc.assert(
+    fc.property(
+      fc.constantFrom(
+        "parallel",
+        "delay",
+        "rps",
+        "dry-run",
+        "monitor-interval",
+      ),
+      fc.integer({ min: -100000, max: -1 }),
+      async (name, n) => {
+        await expect(
+          configured(name + "=1", "--" + name + "=" + n),
+        ).rejects.toThrow("Invalid value for " + name);
+      },
+    ),
+    { numRuns: 30 },
+  );
 });

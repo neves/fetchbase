@@ -1,3 +1,4 @@
+import * as fc from "fast-check";
 import { jest, test, expect } from "bun:test";
 import { recovery } from "../src/recovery.ts";
 import { renderRequest } from "../src/requests.ts";
@@ -81,17 +82,70 @@ test("honors HTTP dates, relative resets and Unix reset timestamps before exhaus
       now,
     ),
   ).toBe(now + 90000);
-  for (const prefix of ["", "X-"]) {
-    const q = recovery();
-    const r = attempt("GET", 200, {
-      [prefix + "RateLimit-Remaining"]: "2",
-      [prefix + "RateLimit-Reset"]: prefix ? "1700000010" : "10",
-    });
-    expect(q.finish(r, now)).toBe("done");
-    expect(q.available(url)).toBe(now + 5000);
-    q.start(r.request, now + 5000);
-    expect(q.available(url)).toBe(now + 10000);
-  }
+
+  return fc.assert(
+    fc.property(
+      fc.integer({ min: 1, max: 86400 }),
+      fc.nat(1000),
+      (seconds, remaining) => {
+        const spacing = Math.ceil((seconds * 1000) / Math.max(1, remaining));
+        for (const prefix of ["", "X-"]) {
+          for (const reset of [seconds, now / 1000 + seconds]) {
+            const q = recovery();
+            const r = attempt("GET", 200, {
+              [prefix + "RateLimit-Remaining"]: String(remaining),
+              [prefix + "RateLimit-Reset"]: String(reset),
+            });
+            expect(q.finish(r, now)).toBe("done");
+            expect(q.available(url)).toBe(now + spacing);
+            q.start(r.request, now + spacing);
+            expect(q.available(url)).toBe(now + 2 * spacing);
+          }
+        }
+      },
+    ),
+    {
+      examples: [
+        [10, 2],
+        [1, 0],
+      ],
+    },
+  );
+});
+
+test("only throttling responses pause the origin and retries honor the longer deadline", () => {
+  const now = 1700000000000;
+  return fc.assert(
+    fc.property(
+      fc.oneof(fc.integer({ min: 200, max: 599 }), fc.constantFrom(429, 503)),
+      fc.nat(300),
+      (status, seconds) => {
+        const paused = status === 429 || status === 503;
+        const deadline = now + 1000 * Math.max(60, seconds);
+        for (const value of [
+          String(seconds),
+          new Date(now + seconds * 1000).toUTCString(),
+        ]) {
+          const policy = recovery();
+          const response = attempt("GET", status, { "Retry-After": value });
+          expect(policy.finish(response, now)).toBe(
+            paused || status >= 500 ? deadline : "done",
+          );
+          expect(policy.available(response.request.target.href)).toBe(
+            paused ? deadline : 0,
+          );
+        }
+      },
+    ),
+    {
+      examples: [
+        [429, 1],
+        [503, 120],
+        [500, 90],
+        [404, 80],
+      ],
+    },
+  );
 });
 
 test("a failed commit and a lost POST never resend the submission, other keys still finish", async () => {

@@ -41,11 +41,32 @@ export function report(
     sqlite_size_bytes: databaseSize,
     sqlite_size: formatBytes(databaseSize),
   };
-  writeFileSync(output + ".json.tmp", JSON.stringify(snapshot, null, 2) + "\n");
+  const body = JSON.stringify(snapshot, null, 2) + "\n";
+  writeFileSync(output + ".json.tmp", body);
   renameSync(output + ".json.tmp", output + ".json");
   process.stderr.write(
     "\r" + line(snapshot, databaseSize) + "\x1b[K" + (status ? "\n" : ""),
   );
+  return body;
+}
+
+async function sendStatus(
+  monitor: NonNullable<Settings["monitor"]>,
+  body: string,
+) {
+  try {
+    const response = await fetch(monitor.url, {
+      method: monitor.method,
+      headers: { "Content-Type": "application/json" },
+      body,
+      redirect: "error",
+      signal: AbortSignal.timeout(Math.min(5, monitor.interval) * 1000),
+    });
+    await response.body?.cancel();
+    if (!response.ok) console.error("Monitor returned HTTP", response.status);
+  } catch {
+    console.error("Could not send status to monitor");
+  }
 }
 
 export async function runCollection(
@@ -63,14 +84,27 @@ export async function runCollection(
     stop.abort();
   }
   process.on("SIGINT", interrupt);
+  function checkStop() {
+    if (existsSync(output + ".stop")) {
+      unlinkSync(output + ".stop");
+      stop.abort(settings.persist ? "paused" : "interrupted");
+    }
+  }
   let ip = await address();
+  checkStop();
+  const { monitor } = settings;
+  let seconds = 0;
+  let pending: Promise<void> | undefined;
   console.error(heading);
   const timer = setInterval(async () => {
-    if (settings.persist && existsSync(output + ".stop")) {
-      unlinkSync(output + ".stop");
-      stop.abort("paused");
+    checkStop();
+    const body = report(output, progress);
+    if (monitor && ++seconds >= monitor.interval && !pending) {
+      seconds = 0;
+      pending = sendStatus(monitor, body).finally(() => {
+        pending = undefined;
+      });
     }
-    report(output, progress);
     ip = await address();
   }, 1000);
   try {
@@ -87,7 +121,12 @@ export async function runCollection(
         : stop.signal.aborted
           ? "interrupted"
           : "completed";
-    report(output, progress, status);
+    clearInterval(timer);
+    const body = report(output, progress, status);
+    if (monitor) {
+      await pending;
+      await sendStatus(monitor, body);
+    }
     return status;
   } finally {
     clearInterval(timer);

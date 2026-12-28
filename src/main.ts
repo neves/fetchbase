@@ -31,6 +31,9 @@ Use -i, --input FILE to read values from a file instead of stdin.
   -p, --parallel N     Concurrent requests (default: 1)
   -r, --rps N          Global request starts per second
   -D, --delay MS       Per-worker wait after each request
+      --monitor-url URL     Send JSON progress to this HTTP(S) URL
+      --monitor-interval S  Seconds between updates (default: 60)
+      --monitor-method VERB POST (default), PUT or PATCH
   -f, --overwrite      Replace existing results
       --persist        Run in background, streaming -i files or saving stdin
   -n, --dry-run[=MS]   Preview without sending requests (default: 1000 ms)

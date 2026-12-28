@@ -1,3 +1,4 @@
+import * as fc from "fast-check";
 import { test, expect } from "bun:test";
 import { Progress, formatBytes, line } from "../src/progress.ts";
 
@@ -71,4 +72,59 @@ test("import feedback shows nonblank inputs read and elapsed time before EOF", (
   const snapshot = progress.snapshot(3000, "importing");
   expect(snapshot).toMatchObject({ imported: 1234, total: null });
   expect(line(snapshot, 0)).toContain("Importing: 1234 inputs in 0h 0m 3s");
+});
+
+test("progress accounts for each state and measures attempts independently of skips", () => {
+  const count = fc.nat(500);
+  return fc.assert(
+    fc.property(
+      fc.record({
+        pending: count,
+        active: count,
+        retrying: count,
+        uncertain: count,
+        skipped: count,
+      }),
+      fc.array(fc.nat(60000)),
+      fc.nat(500000),
+      ({ pending, ...states }, durations, seconds) => {
+        const progress = new Progress(0);
+        Object.assign(progress, states);
+        progress.completed = durations.length + states.skipped;
+        progress.total =
+          pending +
+          states.active +
+          states.retrying +
+          states.uncertain +
+          progress.completed;
+        for (const ms of durations) progress.measure(ms);
+        expect(progress.snapshot(seconds * 1000).eta_seconds).toBeNull();
+        progress.importing = false;
+        const stats = progress.snapshot(seconds * 1000);
+        expect(stats.pending).toBe(pending);
+        expect(stats.rps).toBe(seconds ? durations.length / seconds : 0);
+        expect(stats.eta_seconds).toBe(
+          durations.length
+            ? Math.ceil(
+                ((progress.total - progress.completed) * seconds) /
+                  durations.length,
+              )
+            : null,
+        );
+        expect(stats.min_duration_ms).toBe(
+          durations.length ? Math.min(...durations) : null,
+        );
+        expect(stats.max_duration_ms).toBe(
+          durations.length ? Math.max(...durations) : null,
+        );
+        expect(stats.avg_duration_ms).toBe(
+          durations.length
+            ? Math.round(
+                durations.reduce((a, b) => a + b, 0) / durations.length,
+              )
+            : null,
+        );
+      },
+    ),
+  );
 });

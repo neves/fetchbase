@@ -1,3 +1,4 @@
+import * as fc from "fast-check";
 import { Database } from "bun:sqlite";
 import { results } from "../src/results.ts";
 import { FileBody, readBody } from "../src/body.ts";
@@ -202,4 +203,33 @@ test("incomplete UTF-8 and unknown media types remain BLOBs after a schema migra
   } finally {
     body.dispose();
   }
+});
+
+test("capture preserves UTF-8 POST payloads and HTTP error responses", async () => {
+  using server = Bun.serve({
+    port: 0,
+    async fetch(req) {
+      return new Response(await req.bytes(), {
+        status: Number(new URL(req.url).pathname.slice(1)),
+      });
+    },
+  });
+  await fc.assert(
+    fc.property(
+      fc.string({ unit: "binary" }),
+      fc.constantFrom(200, 201, 400, 429, 500, 503),
+      async (value, status) => {
+        const target = server.url + String(status);
+        const rendered = renderRequest(
+          { key: value, url: target },
+          { method: "POST", headers: {}, data: "key={}" },
+        );
+        const result = await capture(rendered, null);
+        expect(result.error).toBeNull();
+        expect(result.response?.status).toBe(status);
+        expect(result.response?.body).toEqual(Buffer.from("key=" + value));
+      },
+    ),
+    { numRuns: 30 },
+  );
 });

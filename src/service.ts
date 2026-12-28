@@ -90,9 +90,11 @@ WantedBy=default.target
       await Bun.write(path, definition);
       for (const args of install) run(args);
     },
-    async remove() {
+    async remove(stop = false) {
       if (platform === "darwin") await Bun.file(path).delete();
-      run(remove);
+      // A worker must never stop its own unit during graceful shutdown.
+      if (stop && platform === "linux") run([...remove, "--now"]);
+      else run(remove);
       if (platform !== "darwin") await Bun.file(path).delete();
     },
   };

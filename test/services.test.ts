@@ -1,3 +1,4 @@
+import * as fc from "fast-check";
 import { test, expect } from "bun:test";
 import { service } from "../src/service.ts";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -45,6 +46,12 @@ test("per-user service definitions restart after failure and remove themselves o
         expect(calls.flat()).toContain("/Run");
       }
       await svc.remove();
+      if (platform === "linux") {
+        expect(calls.at(-1)).not.toContain("--now");
+        await svc.install();
+        await svc.remove(true);
+        expect(calls.at(-1)).toContain("--now");
+      }
       expect(await Bun.file(svc.path).exists()).toBe(false);
       expect(calls.flat()).toContain(
         platform === "linux"
@@ -64,7 +71,14 @@ test("unknown platforms are rejected", () => {
 });
 
 test("standalone workers use the same service identity", () => {
-  expect(registration("a", "/$bunfs/root/app").path).toBe(
-    registration("a", "/tmp/main.ts").path,
+  return fc.assert(
+    fc.property(fc.stringMatching(/^[a-zA-Z0-9 $%&_-]{1,40}$/), (name) => {
+      expect(registration(name, "/$bunfs/root/app").path).toBe(
+        registration(name, "/tmp/main.ts").path,
+      );
+      expect(registration(name, "/$bunfs/root/app").path).toBe(
+        registration("./" + name, "/tmp/main.ts").path,
+      );
+    }),
   );
 });

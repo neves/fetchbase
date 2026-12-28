@@ -1,3 +1,4 @@
+import * as fc from "fast-check";
 import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
@@ -309,4 +310,43 @@ test("a failed TOML export leaves the old settings and import checkpoint availab
   expect(Bun.TOML.parse(await Bun.file(file).text())).toMatchObject({
     parallel: 7,
   });
+});
+
+test("legacy work targets survive migration and subsequent opens byte for byte", () => {
+  const key = fc
+    .string({ unit: "binary" })
+    .map((value) => "k" + value.replaceAll("\0", ""));
+  return fc.assert(
+    fc.property(
+      fc.uniqueArray(key, { minLength: 1, maxLength: 12 }),
+      (keys) => {
+        const path = tempPath();
+        const jobs = keys.map((key, i) => {
+          const encoded = encodeURIComponent(key);
+          const url = [
+            "https://test/" + encoded + "?q=" + encoded,
+            "https://test/fixed",
+            "https://test/{}?q=" + encoded,
+          ][i % 3]!;
+          return { key, url };
+        });
+        {
+          using db = new Database(path);
+          db.exec(legacy);
+          const add = db.query(
+            "INSERT INTO work(key,url,method) VALUES (?,?,'GET')",
+          );
+          for (const job of jobs) add.run(job.key, job.url);
+        }
+        for (const attempt of [1, 2]) {
+          using writer = openDatabase(path);
+          const queue = workQueue(writer.db);
+          for (const job of jobs)
+            expect(queue.take(0)).toMatchObject({ ...job, attempt });
+          expect(queue.take(0)).toBeNull();
+        }
+      },
+    ),
+    { numRuns: 15, examples: [[["a/b", "é", "{}"]]] },
+  );
 });

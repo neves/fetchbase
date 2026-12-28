@@ -1,3 +1,4 @@
+import * as fc from "fast-check";
 import { afterEach, test, expect, jest } from "bun:test";
 import { Database } from "bun:sqlite";
 import { batchWriter } from "../src/batch.ts";
@@ -61,4 +62,41 @@ test("keeps a failed transaction and applies backpressure until retry", async ()
     { n: 2 },
     { n: 3 },
   ]);
+});
+
+test("manual and automatic flushes commit every item exactly once in push order", () => {
+  return fc.assert(
+    fc.property(
+      fc.array(fc.integer(), { maxLength: 250 }),
+      fc.integer({ min: 1, max: 150 }),
+      async (items, interval) => {
+        using db = new Database(":memory:");
+        db.run("CREATE TABLE records (n INTEGER)");
+        const insert = db.query("INSERT INTO records VALUES (?)");
+        const committed: number[] = [];
+        {
+          await using writer = batchWriter<number>(
+            db,
+            (n) => insert.run(n),
+            (error) => {
+              throw error;
+            },
+            (n) => committed.push(n),
+          );
+          for (const [i, n] of items.entries()) {
+            await writer.push(n);
+            if ((i + 1) % interval === 0) await writer.flush();
+          }
+        }
+        expect(committed).toEqual(items);
+        expect(db.query("SELECT n FROM records ORDER BY rowid").all()).toEqual(
+          items.map((n) => ({ n })),
+        );
+      },
+    ),
+    {
+      numRuns: 30,
+      examples: [[Array.from({ length: 201 }, (_, i) => i), 125]],
+    },
+  );
 });
