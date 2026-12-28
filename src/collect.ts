@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 import type { Settings } from "./config.ts";
 import type { Input } from "./inputs.ts";
 import type { Result } from "./results.ts";
-import { fileSource } from "./file-input.ts";
+import { fileSource, countFile } from "./file-input.ts";
 import { workQueue } from "./queue.ts";
 import { batchWriter } from "./batch.ts";
 import { FileBody } from "./body.ts";
@@ -94,6 +94,9 @@ export async function collect(
   }
   const file = streaming
     ? fileSource(db, settings, queue, progress, invalid)
+    : undefined;
+  await using _counter = file
+    ? countFile(db, settings.input!, progress)
     : undefined;
   const imported = file ? undefined : ingest();
   options.signal?.addEventListener("abort", () => wake?.(), { once: true });

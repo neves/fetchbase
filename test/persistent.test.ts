@@ -234,7 +234,7 @@ test("resume reads pacing edits, rejects a changed request and requires TOML", a
 });
 
 import { Progress } from "../src/progress.ts";
-import { fileSource } from "../src/file-input.ts";
+import { fileSource, countFile } from "../src/file-input.ts";
 
 test("file runs resume by byte offset and deduplicate across batches with overwrite", async () => {
   const settings = await temporarySettings(["--persist", "-f", "-i", "unused"]);
@@ -248,6 +248,11 @@ test("file runs resume by byte offset and deduplicate across batches with overwr
     request: import("../src/results.ts").Result["request"],
   ) => {
     sent.push(request.key);
+    if (sent.length === 1) {
+      for (let i = 0; i < 100 && progress.snapshot().total === null; i++)
+        await Bun.sleep(5);
+      expect(progress.snapshot()).toMatchObject({ total: 3, pending: 2 });
+    }
     stop.abort();
     return {
       request,
@@ -272,8 +277,8 @@ test("file runs resume by byte offset and deduplicate across batches with overwr
       signal: stop.signal,
     });
     expect(progress.snapshot()).toMatchObject({
-      total: null,
-      percentage: (100 * Buffer.byteLength(prefix)) / Bun.file(path).size,
+      total: 3,
+      percentage: 100 / 3,
     });
     expect(sent).toEqual(["é"]);
   }
@@ -390,4 +395,27 @@ test("stdin commits full batches before EOF and reports the final partial batch"
   );
   expect(counts.slice(-2)).toEqual([1000, 1001]);
   expect(savedRun(db)?.total).toBe(1000);
+});
+
+test("counting can stop early and a failed count leaves byte progress available", async () => {
+  using db = new Database(":memory:");
+  const settings = await temporarySettings(["--persist"]);
+  const path = (settings.input = settings.output + ".txt");
+  await Bun.write(path, "a\n".repeat(4100));
+  await importRun(db, settings, ["https://example.test/{}"], []);
+  const progress = new Progress();
+  fileSource(db, settings, workQueue(db, true), progress, () => {});
+  const counter = countFile(db, path, progress)!;
+  await counter[Symbol.asyncDispose]();
+  expect(progress.snapshot().total).toBeNull();
+  db.exec("ATTACH '' AS counting");
+  const failed = countFile(db, path, progress)!;
+  await failed[Symbol.asyncDispose]();
+  expect(progress.snapshot().total).toBeNull();
+  db.exec("DETACH counting");
+  const retry = countFile(db, path, progress)!;
+  for (let i = 0; i < 200 && progress.fileTotal === null; i++)
+    await Bun.sleep(5);
+  await retry[Symbol.asyncDispose]();
+  expect(progress.snapshot().total).toBe(1);
 });

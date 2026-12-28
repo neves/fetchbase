@@ -29,11 +29,11 @@ With [mise](https://mise.jdx.dev/) activated in your shell, install the
 standalone executable globally from GitHub Releases.
 
 ```sh
-mise use -g github:neves/fetchbase@0.0.5
+mise use -g github:neves/fetchbase@0.0.6
 fetchbase --version
 ```
 
-Use `@latest` instead of `@0.0.5` to select the newest release allowed by
+Use `@latest` instead of `@0.0.6` to select the newest release allowed by
 your mise settings.
 
 ## Install with Homebrew
@@ -67,7 +67,7 @@ bun install --frozen-lockfile
 bun src/main.ts --version
 ```
 
-The last command should print `0.0.5`. To install the command for your user,
+The last command should print `0.0.6`. To install the command for your user,
 pack the local checkout and install the resulting archive.
 
 ```sh

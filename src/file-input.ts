@@ -40,14 +40,14 @@ export function fileCheckpoint(db: Database, path: string) {
 
 // Count bytes before decoding so CRLF, split UTF-8 and a final unterminated
 // line all leave a seekable checkpoint at the next line boundary.
-function batchReader(path: string, { offset, size }: Checkpoint) {
+function batchReader(path: string, { offset, size }: Checkpoint, limit = 64) {
   let bytes: Uint8Array = new Uint8Array();
   let pos = 0;
   const decoder = new TextDecoder();
   return async () => {
     const lines: string[] = [];
     let pending = "";
-    while (offset < size && lines.length < 64) {
+    while (offset < size && lines.length < limit) {
       if (pos === bytes.length) {
         bytes = await Bun.file(path)
           .slice(offset, Math.min(offset + 65536, size))
@@ -129,6 +129,56 @@ export function fileSource(
       progress.skipped += skipped;
       progress.completed += skipped + errors.length;
       for (const key of errors) invalid(key);
+    },
+  };
+}
+
+// Count independently of the request rate. The scratch index can spill to disk.
+// At the end, exclude keys admitted while the counter was running.
+export function countFile(db: Database, path: string, progress: Progress) {
+  db.exec("CREATE TABLE IF NOT EXISTS file_total(total INTEGER NOT NULL)");
+  progress.fileTotal =
+    db.query<{ total: number }, []>("SELECT total FROM file_total").get()
+      ?.total ?? null;
+  if (!progress.importing || progress.fileTotal !== null) return;
+  const checkpoint = fileCheckpoint(db, path);
+  const read = batchReader(path, checkpoint, 4096);
+  let stopped = false;
+  async function scan() {
+    db.exec(
+      "ATTACH '' AS counting; CREATE TABLE counting.keys(key TEXT PRIMARY KEY) WITHOUT ROWID",
+    );
+    try {
+      const add = db.query("INSERT OR IGNORE INTO counting.keys VALUES (?)");
+      const insert = db.transaction((lines: string[]) => {
+        for (const key of lines) if (key) add.run(key);
+      });
+      while (true) {
+        await Bun.sleep(0);
+        if (stopped || !progress.importing) return;
+        const batch = await read();
+        insert(batch.lines);
+        if (batch.offset === checkpoint.size) break;
+      }
+      validate(path, checkpoint);
+      const unseen = db
+        .query<{ n: number }, []>(
+          "SELECT count(*) AS n FROM counting.keys WHERE key NOT IN (SELECT key FROM file_seen)",
+        )
+        .get()!.n;
+      progress.fileTotal = progress.total + unseen;
+      db.run("INSERT INTO file_total VALUES (?)", [progress.fileTotal]);
+    } finally {
+      db.exec("DETACH counting");
+    }
+  }
+  const task = scan().catch((error) =>
+    console.warn("Could not count input file:", error.message),
+  );
+  return {
+    [Symbol.asyncDispose]() {
+      stopped = true;
+      return task;
     },
   };
 }

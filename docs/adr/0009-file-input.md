@@ -12,3 +12,10 @@ Commit the byte offset at a line boundary with queued work, counts and a
 durable set of seen keys. The set grows with distinct inputs so even an
 overwrite run can recognize a completed key after restart. Discard it and
 the checkpoint when the run completes without uncertain outcomes.
+
+Count distinct keys in the unread portion alongside dispatch. A temporary
+SQLite index keeps duplicates out of the count and can use disk space
+proportional to the distinct keys. Exclude keys already admitted at the
+time the scan finishes. Cache the resulting total separately from admitted
+work so a restart never mistakes unread inputs for completed requests.
+If the count fails, keep reporting byte progress until EOF.

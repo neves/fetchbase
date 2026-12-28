@@ -1,4 +1,4 @@
-# Fetchbase 0.0.5
+# Fetchbase 0.0.6
 
 This specification covers the first release. Only the v2.0 roadmap is deferred.
 
@@ -240,7 +240,7 @@ When only delayed retries remain, stay in `waiting` and display a countdown to t
 }
 ```
 
-For persistent files before EOF, `percentage` measures bytes queued divided by file size as a percentage. Total and ETA remain unknown. Once the total is known, calculate `percentage` as `100 * completed / total`. While stdin has an unknown total, set total, percentage and both ETA fields to null. Completed includes skipped entries. Do not count them twice.
+For persistent files, a background scan counts distinct nonblank inputs while requests run. Until the scan finishes, `percentage` measures bytes queued as a fraction of file size and total and ETA remain unknown. The worker caches the count for resume. Once the total is known, calculate `percentage` as `100 * completed / total`. While stdin has an unknown total, set total, percentage and both ETA fields to null. Completed includes skipped entries. Do not count them twice.
 
 ## SQLite
 
@@ -272,7 +272,7 @@ WHERE typeof(response_body) = 'text' AND json_valid(response_body);
 
 ## Releases
 
-Current version: `0.0.5`. Increment only the patch until the maintainer explicitly requests a minor release. Roadmap entries do not authorize version bumps.
+Current version: `0.0.6`. Increment only the patch until the maintainer explicitly requests a minor release. Roadmap entries do not authorize version bumps.
 
 Require 100% line, function and branch coverage before distribution builds. Use deterministic tests with local HTTP servers, temporary SQLite databases and simulated clocks.
 

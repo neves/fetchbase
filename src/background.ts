@@ -88,7 +88,7 @@ export async function worker(output: string) {
   if (status === "completed" && !progress.uncertain)
     writer.db.transaction(() =>
       writer.db.exec(
-        "DELETE FROM persistent_run; DROP TABLE IF EXISTS file_input; DROP TABLE IF EXISTS file_seen;",
+        "DELETE FROM persistent_run; DROP TABLE IF EXISTS file_input; DROP TABLE IF EXISTS file_seen; DROP TABLE IF EXISTS file_total;",
       ),
     )();
   return status === "interrupted" ? 130 : 0;

@@ -29,6 +29,7 @@ export class Progress {
   retrying = 0;
   uncertain = 0;
   importing = true;
+  fileTotal: number | null = null;
   file?: { offset: number; size: number };
   due: number | null = null;
   private attempts = 0;
@@ -44,9 +45,9 @@ export class Progress {
   }
   snapshot(now = Date.now(), status?: Status) {
     const elapsed = Math.floor((now - this.started) / 1000);
-    const total = this.importing ? null : this.total;
+    const total = this.importing ? this.fileTotal : this.total;
     const done = this.completed - this.skipped;
-    const remaining = this.total - this.completed;
+    const remaining = (total ?? this.total) - this.completed;
     const eta =
       total === null || !done ? null : Math.ceil((remaining * elapsed) / done);
     const countdown =
