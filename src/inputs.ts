@@ -32,6 +32,18 @@ export async function* linesFromFile(path: string): AsyncGenerator<string> {
   }
 }
 
+export function isTemplate(
+  settings: Pick<Settings, "headers"> & Partial<Pick<Settings, "data">>,
+  url: string | undefined,
+) {
+  return (
+    url &&
+    (url.includes("{}") ||
+      requestBody(settings.data, "", settings.headers["content-type"]) !==
+        settings.data ||
+      Object.values(settings.headers).some((value) => value.includes("{}")))
+  );
+}
 export async function* inputsFor(
   settings: Pick<Settings, "headers"> & Partial<Pick<Settings, "url" | "data">>,
   args: string[],
@@ -40,19 +52,14 @@ export async function* inputsFor(
   const first = args[0]?.trim();
   const explicitURL = first && /^https?:\/\//i.test(first);
   const url = explicitURL ? first : settings.url;
-  const template =
-    url &&
-    (url.includes("{}") ||
-      requestBody(settings.data, "", settings.headers["content-type"]) !==
-        settings.data ||
-      Object.values(settings.headers).some((value) => value.includes("{}")));
+  const template = isTemplate(settings, url);
   const values = explicitURL && template ? args.slice(1) : args;
   const source = values.length ? values : url && !template ? [url] : stdin;
   for await (const value of source) {
     const key = value.trim();
     if (!key) continue;
     yield template
-      ? { key, url: expandUrl(url, key), template: url }
+      ? { key, url: expandUrl(url!, key), template: url }
       : { key, url: key };
   }
 }

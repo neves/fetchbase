@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 import type { Settings } from "./config.ts";
 import type { Input } from "./inputs.ts";
 import type { Result } from "./results.ts";
+import { fileSource } from "./file-input.ts";
 import { workQueue } from "./queue.ts";
 import { batchWriter } from "./batch.ts";
 import { FileBody } from "./body.ts";
@@ -42,7 +43,8 @@ export async function collect(
     settings = await resumeSettings(settings.output, saved.requestId);
     source = [];
   }
-  const queue = workQueue(db);
+  const streaming = !!(saved && settings.input);
+  const queue = workQueue(db, streaming);
   const progress = options.progress ?? new Progress();
   const counts = db
     .query<{ total: number; retrying: number }, []>(
@@ -69,15 +71,7 @@ export async function collect(
         if (state !== "added") {
           progress.completed++;
           if (state === "skipped") progress.skipped++;
-          else
-            options.log?.({
-              key: input.key,
-              timestamp: new Date().toISOString(),
-              duration_ms: 0,
-              status: null,
-              attempt: 0,
-              error: "Invalid HTTP URL",
-            });
+          else invalid(input.key);
         }
         wake?.();
       }
@@ -88,7 +82,20 @@ export async function collect(
       wake?.();
     }
   }
-  const imported = ingest();
+  function invalid(key: string) {
+    options.log?.({
+      key,
+      timestamp: new Date().toISOString(),
+      duration_ms: 0,
+      status: null,
+      attempt: 0,
+      error: "Invalid HTTP URL",
+    });
+  }
+  const file = streaming
+    ? fileSource(db, settings, queue, progress, invalid)
+    : undefined;
+  const imported = file ? undefined : ingest();
   options.signal?.addEventListener("abort", () => wake?.(), { once: true });
   await using writer = batchWriter<Entry>(
     db,
@@ -101,6 +108,10 @@ export async function collect(
   );
   async function* dispatch() {
     while (!options.signal?.aborted) {
+      if (file?.needsBatch()) {
+        await file.refill();
+        continue;
+      }
       if (queue.ready(Date.now())) {
         yield;
         continue;

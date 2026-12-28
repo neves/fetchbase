@@ -3,6 +3,7 @@ import { sensitive } from "./requests.ts";
 
 // Keep a guard against mixing requests, without storing their configuration.
 export function requestIdentity({
+  input,
   url,
   method,
   data,
@@ -26,6 +27,7 @@ export function requestIdentity({
         data,
         Object.entries(headers).sort(),
         overwrite,
+        ...(input ? [input] : []),
       ]),
     )
     .digest("hex");

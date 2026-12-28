@@ -32,7 +32,7 @@ Use -i, --input FILE to read values from a file instead of stdin.
   -r, --rps N          Global request starts per second
   -D, --delay MS       Per-worker wait after each request
   -f, --overwrite      Replace existing results
-      --persist        Import before starting a background collection
+      --persist        Run in background, streaming -i files or saving stdin
   -n, --dry-run[=MS]   Preview without sending requests (default: 1000 ms)
   -h, --help           Show this help
   -v, --version        Print the version`;
@@ -63,7 +63,7 @@ try {
         for await (const input of inputsFor(
           settings,
           args.inputs,
-          args.values.input ? linesFromFile(args.values.input) : console,
+          settings.input ? linesFromFile(settings.input) : console,
         )) {
           if (seen.has(input.key)) continue;
           seen.add(input.key);
@@ -75,11 +75,7 @@ try {
         await simulate(dryRun);
       });
     } else if (args.command === "collect" && settings.persist) {
-      await persist(
-        settings,
-        args.inputs,
-        args.values.input ? linesFromFile(args.values.input) : console,
-      );
+      await persist(settings, args.inputs, console);
     } else if (args.command === "collect") {
       if (
         await foreground(
@@ -87,7 +83,7 @@ try {
           inputsFor(
             settings,
             args.inputs,
-            args.values.input ? linesFromFile(args.values.input) : console,
+            settings.input ? linesFromFile(settings.input) : console,
           ),
         )
       )

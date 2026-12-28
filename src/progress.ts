@@ -21,6 +21,7 @@ function clock(seconds: number) {
 }
 
 export class Progress {
+  imported = 0;
   total = 0;
   completed = 0;
   skipped = 0;
@@ -28,6 +29,7 @@ export class Progress {
   retrying = 0;
   uncertain = 0;
   importing = true;
+  file?: { offset: number; size: number };
   due: number | null = null;
   private attempts = 0;
   private sum = 0;
@@ -54,6 +56,7 @@ export class Progress {
     return {
       timestamp: new Date(now).toISOString(),
       status: status ?? (countdown === null ? "running" : "waiting"),
+      ...(status === "importing" ? { imported: this.imported } : {}),
       total,
       completed: this.completed,
       skipped: this.skipped,
@@ -62,7 +65,13 @@ export class Progress {
       active: this.active,
       uncertain: this.uncertain,
       percentage:
-        total === null ? null : total ? (100 * this.completed) / total : 100,
+        total === null
+          ? this.file
+            ? (100 * this.file.offset) / this.file.size
+            : null
+          : total
+            ? (100 * this.completed) / total
+            : 100,
       rps: elapsed ? this.attempts / elapsed : 0,
       min_duration_ms: this.attempts ? this.min : null,
       avg_duration_ms: this.attempts
@@ -84,6 +93,8 @@ export function line(
   p: ReturnType<Progress["snapshot"]>,
   databaseSize: number,
 ) {
+  if (p.status === "importing")
+    return `Importing: ${p.imported} inputs in ${p.elapsed_human}`;
   const eta = p.eta_seconds === null ? "-" : clock(p.eta_seconds);
   const percent = p.percentage === null ? "-" : p.percentage.toFixed(2) + "%";
   const suffix =

@@ -5,10 +5,11 @@ import {
   renameSync,
   rmSync,
 } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import type { Arguments } from "./arguments.ts";
 
 const keys = new Set([
+  "input",
   "url",
   "method",
   "data",
@@ -107,20 +108,33 @@ function headersFrom(table: unknown, entries: string[]) {
   return headers;
 }
 
-export async function loadSettings({ values }: Arguments, cwd = process.cwd()) {
+export async function loadSettings(
+  { values, inputs }: Arguments,
+  cwd = process.cwd(),
+) {
   const output = collectionBase(values, cwd);
-  return parseSettings(
+  const settings = parseSettings(
     output,
     await readConfig(resolve(cwd, output + ".toml"), false),
     values,
+    cwd,
   );
+  if (
+    settings.input &&
+    (inputs.length > 1 ||
+      (inputs.length === 1 && !/^https?:\/\//i.test(inputs[0]!)))
+  )
+    throw Error("--input cannot be combined with positional values");
+  return settings;
 }
 
 function parseSettings(
   output: string,
   file: Record<string, unknown>,
   values: Arguments["values"],
+  cwd = process.cwd(),
 ) {
+  const input = text("input", values.input ?? file.input);
   const data = text("data", values.data ?? file.data);
   const method = (
     text("method", values.method ?? file.method) ??
@@ -137,6 +151,7 @@ function parseSettings(
   if (persist && dryRun !== undefined)
     throw new Error("Cannot persist a dry run");
   return {
+    input: input && resolve(cwd, values.input ? "." : dirname(output), input),
     url: text("url", file.url),
     output,
     method,

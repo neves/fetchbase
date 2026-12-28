@@ -1,3 +1,4 @@
+import { fileCheckpoint } from "./file-input.ts";
 import { resumeSettings } from "./run-config.ts";
 import { missingCredential } from "./requests.ts";
 import { appendFileSync } from "node:fs";
@@ -24,20 +25,39 @@ export async function persist(
   {
     using writer = openDatabase(output + ".sqlite");
     const progress = new Progress();
-    report(output, progress, "importing");
-    await importRun(writer.db, { ...settings, output }, args, stdin, (key) => {
-      appendFileSync(
-        output + ".errors.jsonl",
-        JSON.stringify({
-          key,
-          timestamp: new Date().toISOString(),
-          duration_ms: 0,
-          status: null,
-          attempt: 0,
-          error: "Invalid HTTP URL",
-        }) + "\n",
+
+    function update() {
+      report(output, progress, "importing");
+    }
+    update();
+    const timer = setInterval(update, 1000);
+    try {
+      await importRun(
+        writer.db,
+        { ...settings, output },
+        args,
+        stdin,
+        (key) => {
+          appendFileSync(
+            output + ".errors.jsonl",
+            JSON.stringify({
+              key,
+              timestamp: new Date().toISOString(),
+              duration_ms: 0,
+              status: null,
+              attempt: 0,
+              error: "Invalid HTTP URL",
+            }) + "\n",
+          );
+        },
+        (count) => {
+          progress.imported = count;
+        },
       );
-    });
+      update();
+    } finally {
+      clearInterval(timer);
+    }
   }
   await registration(output).install();
 }
@@ -48,6 +68,7 @@ export async function worker(output: string) {
   if (!run) throw Error("No saved run");
   const progress = new Progress();
   const settings = await resumeSettings(output, run.requestId);
+  if (settings.input) fileCheckpoint(writer.db, settings.input);
   const name = missingCredential(settings.headers);
   if (name) {
     progress.due = Date.now() + 60000;
@@ -65,6 +86,10 @@ export async function worker(output: string) {
   const status = await runCollection(writer.db, settings, [], progress);
   await registration(output).remove();
   if (status === "completed" && !progress.uncertain)
-    writer.db.run("DELETE FROM persistent_run");
+    writer.db.transaction(() =>
+      writer.db.exec(
+        "DELETE FROM persistent_run; DROP TABLE IF EXISTS file_input; DROP TABLE IF EXISTS file_seen;",
+      ),
+    )();
   return status === "interrupted" ? 130 : 0;
 }

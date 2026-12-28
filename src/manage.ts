@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { existsSync, statSync } from "node:fs";
 import type { Arguments } from "./arguments.ts";
+import { fileCheckpoint } from "./file-input.ts";
 import { resumeSettings } from "./run-config.ts";
 import { collectionBase } from "./config.ts";
 import { registration } from "./background.ts";
@@ -62,7 +63,8 @@ export async function manage(args: Arguments) {
     using writer = openDatabase(path);
     const run = savedRun(writer.db);
     if (!run) throw Error("No saved run");
-    await resumeSettings(output, run.requestId);
+    const settings = await resumeSettings(output, run.requestId);
+    if (settings.input) fileCheckpoint(writer.db, settings.input);
     workQueue(writer.db);
     if (args.values["retry-uncertain"])
       writer.db.run(

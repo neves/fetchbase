@@ -7,7 +7,7 @@ import { results, type Result } from "./results.ts";
 type Entry = Input & { method: string };
 type Attempt = Entry & { attempt: number };
 
-export function workQueue(db: Database) {
+export function workQueue(db: Database, fileBacked = false) {
   const store = results(db);
   const target = targetStore(db);
   const policy = recovery();
@@ -16,40 +16,48 @@ export function workQueue(db: Database) {
   const urlSql = `CASE WHEN template_id IS NULL THEN coalesce(url,key)
     ELSE expand_url((SELECT value FROM url_templates WHERE id=work.template_id),key) END`;
   db.exec(`
-    CREATE TEMP TABLE IF NOT EXISTS seen (key TEXT PRIMARY KEY) WITHOUT ROWID;
+    ${
+      fileBacked
+        ? ""
+        : `CREATE TEMP TABLE IF NOT EXISTS seen (key TEXT PRIMARY KEY) WITHOUT ROWID;
     DELETE FROM seen;
-    INSERT INTO seen SELECT key FROM work;
+    INSERT INTO seen SELECT key FROM work;`
+    }
     UPDATE work SET state = CASE
       WHEN method IN ('GET','HEAD','PUT','DELETE','OPTIONS','TRACE') THEN 'retry'
       ELSE 'uncertain' END
     WHERE state = 'active';
   `);
-  const remember = db.query("INSERT OR IGNORE INTO seen VALUES (?)");
+  const remember = db.query(
+    `INSERT OR IGNORE INTO ${fileBacked ? "file_seen" : "seen"} VALUES (?)`,
+  );
   const enqueue = db.query(`
     INSERT OR IGNORE INTO work (key,url,template_id,method)
     SELECT ?1,?2,?3,?4 WHERE ?5 OR NOT EXISTS (SELECT 1 FROM requests WHERE key=?1)
   `);
-  const admit = db.transaction(
-    ({ key, url, template, method }: Entry, overwrite: boolean) => {
-      if (!remember.run(key).changes) return "duplicate";
-      const parsed = URL.parse(url);
-      if (
-        !parsed ||
-        !["http:", "https:"].includes(parsed.protocol) ||
-        parsed.username ||
-        parsed.password
-      )
-        return "invalid";
-      return enqueue.run(
-        key,
-        ...target(key, url, template),
-        method,
-        Number(overwrite),
-      ).changes
-        ? "added"
-        : "skipped";
-    },
-  );
+  const admitInTransaction = (
+    { key, url, template, method }: Entry,
+    overwrite: boolean,
+  ) => {
+    if (!remember.run(key).changes) return "duplicate";
+    const parsed = URL.parse(url);
+    if (
+      !parsed ||
+      !["http:", "https:"].includes(parsed.protocol) ||
+      parsed.username ||
+      parsed.password
+    )
+      return "invalid";
+    return enqueue.run(
+      key,
+      ...target(key, url, template),
+      method,
+      Number(overwrite),
+    ).changes
+      ? "added"
+      : "skipped";
+  };
+  const admit = db.transaction(admitInTransaction);
 
   const claim = db.query<Attempt, [string, number]>(`
     UPDATE work SET state='active', attempt=attempt+1
@@ -98,6 +106,7 @@ export function workQueue(db: Database) {
     ready: (now: number) => !!ready.get(now),
     due: () => due.get()!.due,
     admit,
+    admitInTransaction,
     add: (entry: Entry, overwrite: boolean) =>
       admit(entry, overwrite) === "added",
     take,

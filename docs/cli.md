@@ -1,4 +1,4 @@
-# Fetchbase 0.0.4
+# Fetchbase 0.0.5
 
 This specification covers the first release. Only the v2.0 roadmap is deferred.
 
@@ -147,13 +147,26 @@ On the first Ctrl+C, stop dispatching, cancel retry waits, let active requests f
 
 ## Restart recovery
 
-Automatic startup is off by default. With `--persist`, stream all inputs into a durable SQLite queue before sending the first request. Once import completes, the run can resume after reboot without the original stdin. A pipe cannot recover unread input after a reboot during import.
+Automatic startup is off by default. With `--persist`, stream stdin and positional inputs into a durable SQLite queue before sending the first request. Once import completes, the run can resume after reboot without the original stdin. A pipe cannot recover unread input after a reboot during import.
 
 Register the run with systemd on Linux, launchd on macOS or Task Scheduler on Windows. Prefer user services. Start before login where supported and authorized. Retain the registration across unexpected failures, shutdowns and reboots. Remove it on completion or deliberate Ctrl+C interruption.
 
 For every run using SQLite, acquire an exclusive OS-managed lock for the database before processing. Reject concurrent Fetchbase writers for the same database. The OS must release the lock when the process exits.
 
-Before importing, `--persist` writes the effective settings to the collection
+During stdin import, stderr and the progress JSON update every second. The `imported` count includes nonblank inputs read before deduplication. SQLite commits batches of 1,000 inputs and the remaining batch at EOF.
+
+With `--persist -i values.txt`, Fetchbase saves the absolute file path as
+`input` in the collection TOML and starts the service without scanning the file.
+A relative `input` in TOML resolves beside that TOML. Keep the file readable
+and unchanged until completion. Resume checks its size and modification time
+and seeks to the last committed byte offset. A fixed URL with no placeholders
+still represents one request and ignores the file.
+
+The worker queues up to 64 lines at a time. SQLite commits each batch with
+its offset and keeps one key per distinct input until completion, including
+with `--overwrite`. Pending retries and uncertain requests also use SQLite.
+
+Before starting, `--persist` writes the effective settings to the collection
 TOML, including CLI overrides and credential references. A different existing
 file is backed up as `NAME.toml.<unique-id>.bak` before replacement. Keep the
 TOML alongside the database when moving a collection. The worker reads it
@@ -161,12 +174,12 @@ at startup, including after a reboot. Stop the collection before editing
 `parallel`, `rps` or `delay`, then resume to apply the changes.
 
 SQLite stores progress and a fingerprint of the URL, method, body, headers
-and overwrite policy. Changing those fields during a persistent run requires
+input path and overwrite policy. Changing those fields during a persistent run requires
 a new collection. Restore a missing or damaged TOML before resuming.
 If import is interrupted, replay the original input list with `--persist`.
 Fetchbase skips already imported keys and cannot dispatch a partial import.
 
-After successful import, hand the run to the background service and return control of the terminal to the caller. The service owns the writer lock during collection.
+After file registration or successful import, hand the run to the background service and return control of the terminal to the caller. The service owns the writer lock during collection.
 
 On restart, requeue in-flight idempotent requests. For non-idempotent requests such as POST and PATCH, mark the outcome as uncertain and require an explicit decision before replay. Apply the same protection to timeouts and connection losses when the request may already have been sent. This rule overrides automatic retries. Continue processing unrelated inputs. An uncertain outcome is a per-input condition, not a reason to stop the whole run.
 
@@ -227,7 +240,7 @@ When only delayed retries remain, stay in `waiting` and display a countdown to t
 }
 ```
 
-Calculate `percentage` as `100 * completed / total`. While stdin has an unknown total, set total, percentage and both ETA fields to null. Completed includes skipped entries. Do not count them twice.
+For persistent files before EOF, `percentage` measures bytes queued divided by file size as a percentage. Total and ETA remain unknown. Once the total is known, calculate `percentage` as `100 * completed / total`. While stdin has an unknown total, set total, percentage and both ETA fields to null. Completed includes skipped entries. Do not count them twice.
 
 ## SQLite
 
@@ -259,7 +272,7 @@ WHERE typeof(response_body) = 'text' AND json_valid(response_body);
 
 ## Releases
 
-Current version: `0.0.4`. Increment only the patch until the maintainer explicitly requests a minor release. Roadmap entries do not authorize version bumps.
+Current version: `0.0.5`. Increment only the patch until the maintainer explicitly requests a minor release. Roadmap entries do not authorize version bumps.
 
 Require 100% line, function and branch coverage before distribution builds. Use deterministic tests with local HTTP servers, temporary SQLite databases and simulated clocks.
 

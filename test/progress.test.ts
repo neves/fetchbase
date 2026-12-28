@@ -64,3 +64,11 @@ test("formats elapsed and ETA with days while keeping the time of day", () => {
   expect(output.match(/05d19:08:29/g)).toHaveLength(2);
   expect(line(progress.snapshot(3_661_000), 0)).toContain("01:01:01");
 });
+
+test("import feedback shows nonblank inputs read and elapsed time before EOF", () => {
+  const progress = new Progress(0);
+  progress.imported = 1234;
+  const snapshot = progress.snapshot(3000, "importing");
+  expect(snapshot).toMatchObject({ imported: 1234, total: null });
+  expect(line(snapshot, 0)).toContain("Importing: 1234 inputs in 0h 0m 3s");
+});

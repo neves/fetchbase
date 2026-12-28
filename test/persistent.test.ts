@@ -232,3 +232,162 @@ test("resume reads pacing edits, rejects a changed request and requires TOML", a
   await Bun.file(path).delete();
   await expect(load()).rejects.toThrow("Missing collection configuration");
 });
+
+import { Progress } from "../src/progress.ts";
+import { fileSource } from "../src/file-input.ts";
+
+test("file runs resume by byte offset and deduplicate across batches with overwrite", async () => {
+  const settings = await temporarySettings(["--persist", "-f", "-i", "unused"]);
+  const path = (settings.input = settings.output + ".txt");
+  const prefix = " ".repeat(65535) + "é\r\nb\n" + "\n".repeat(62);
+  await Bun.write(path, prefix + "é\nc");
+  const sent: string[] = [];
+  const stop = new AbortController();
+  const progress = new Progress();
+  const send = async (
+    request: import("../src/results.ts").Result["request"],
+  ) => {
+    sent.push(request.key);
+    stop.abort();
+    return {
+      request,
+      ip: null,
+      error: null,
+      timestamp: 0,
+      duration: 0,
+      response: {
+        url: request.target.href,
+        status: 200,
+        headers: new Headers(),
+        body: Buffer.alloc(0),
+      },
+    };
+  };
+  {
+    using writer = openDatabase(settings.output + ".sqlite");
+    await importRun(writer.db, settings, ["https://example.test/{}"], []);
+    await collect(writer.db, settings, [], {
+      progress,
+      send,
+      signal: stop.signal,
+    });
+    expect(progress.snapshot()).toMatchObject({
+      total: null,
+      percentage: (100 * Buffer.byteLength(prefix)) / Bun.file(path).size,
+    });
+    expect(sent).toEqual(["é"]);
+  }
+  using writer = openDatabase(settings.output + ".sqlite");
+  await collect(writer.db, settings, [], { send, progress });
+  expect(sent).toEqual(["é", "b", "c"]);
+  expect(progress.snapshot()).toMatchObject({
+    total: 3,
+    completed: 3,
+    percentage: 100,
+  });
+});
+
+test("file registration validates paths and queues raw URLs, skips cached results and logs invalid lines", async () => {
+  using db = new Database(":memory:");
+  const settings = await temporarySettings(["--persist"]);
+  const path = (settings.input = settings.output + ".txt");
+  await expect(importRun(db, settings, [], [])).rejects.toThrow(
+    "Could not read",
+  );
+  expect(savedRun(db)).toBeNull();
+  await Bun.write(path, "bad\nhttps://good.test/");
+  const send = async (
+    request: import("../src/results.ts").Result["request"],
+  ) => ({
+    request,
+    ip: null,
+    error: null,
+    timestamp: 0,
+    duration: 0,
+    response: {
+      url: request.target.href,
+      status: 200,
+      headers: new Headers(),
+      body: Buffer.alloc(0),
+    },
+  });
+  await collect(
+    db,
+    settings,
+    [{ key: "https://good.test/", url: "https://good.test/" }],
+    { send },
+  );
+  await importRun(db, settings, [], []);
+  const errors: string[] = [];
+  await collect(db, settings, [], { send, log: (e) => errors.push(e.key) });
+  expect(errors).toEqual(["bad"]);
+  expect(savedRun(db)).toMatchObject({ total: 2, skipped: 1 });
+  await expect(
+    loadSettings(argumentsFor(["-o", settings.output, "extra"])),
+  ).rejects.toThrow("positional");
+  db.run("UPDATE file_input SET offset=0");
+  const source = fileSource(
+    db,
+    settings,
+    workQueue(db, true),
+    new Progress(),
+    () => {},
+  );
+  await Bun.write(path, "");
+  await expect(source.refill()).rejects.toThrow("changed");
+});
+
+test("a fixed URL without placeholders remains a single request", async () => {
+  using db = new Database(":memory:");
+  const settings = await temporarySettings(["--persist", "-i", "unused"]);
+  await importRun(db, settings, ["https://example.test/"], []);
+  expect(savedRun(db)?.total).toBe(1);
+  expect(workQueue(db).take(0)?.key).toBe("https://example.test/");
+});
+
+test("failed checkpoint commits roll back both work and deduplication keys", async () => {
+  using db = new Database(":memory:");
+  const settings = await temporarySettings(["--persist"]);
+  settings.input = settings.output + ".txt";
+  await Bun.write(settings.input, "https://example.test/\n");
+  await importRun(db, settings, [], []);
+  db.exec(
+    "CREATE TRIGGER fail BEFORE UPDATE ON file_input BEGIN SELECT RAISE(ABORT,'checkpoint failed'); END",
+  );
+  const source = fileSource(
+    db,
+    settings,
+    workQueue(db, true),
+    new Progress(),
+    () => {},
+  );
+  await expect(source.refill()).rejects.toThrow("checkpoint failed");
+  expect(db.query("select offset from file_input").get()).toEqual({
+    offset: 0,
+  });
+  expect(db.query("select * from work").all()).toEqual([]);
+  expect(db.query("select * from file_seen").all()).toEqual([]);
+});
+
+test("stdin commits full batches before EOF and reports the final partial batch", async () => {
+  using db = new Database(":memory:");
+  const settings = await temporarySettings(["--persist"]);
+  const counts: number[] = [];
+  async function* values() {
+    for (let i = 0; i < 1000; i++) yield String(i);
+    expect(db.query("select count(*) as n from work").get()).toEqual({
+      n: 1000,
+    });
+    yield "0";
+  }
+  await importRun(
+    db,
+    settings,
+    ["https://example.test/{}"],
+    values(),
+    undefined,
+    (n) => counts.push(n),
+  );
+  expect(counts.slice(-2)).toEqual([1000, 1001]);
+  expect(savedRun(db)?.total).toBe(1000);
+});

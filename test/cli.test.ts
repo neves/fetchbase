@@ -41,7 +41,7 @@ test("--input reads the file and takes precedence over stdin", async () => {
 });
 
 test.skipIf(process.platform !== "linux")(
-  "--input works with a persistent import",
+  "--persist -i registers the absolute file path without importing any rows",
   async () => {
     const cwd = mkdtempSync(join(tmpdir(), "input-persist-"));
     const path = join(cwd, "values.txt");
@@ -57,7 +57,7 @@ test.skipIf(process.platform !== "linux")(
           "-o",
           "data",
           "-i",
-          path,
+          "values.txt",
           "https://example.test/{}",
         ],
         {
@@ -73,10 +73,29 @@ test.skipIf(process.platform !== "linux")(
       );
       const db = new Database(join(cwd, "data.sqlite"));
       try {
-        expect(db.query("select key from work order by key").all()).toEqual([
-          { key: "a" },
-          { key: "b" },
-        ]);
+        expect(db.query("select key from work").all()).toEqual([]);
+        expect(
+          Bun.TOML.parse(await Bun.file(join(cwd, "data.toml")).text()),
+        ).toMatchObject({ input: path });
+        expect(db.query("select offset,size from file_input").get()).toEqual({
+          offset: 0,
+          size: 4,
+        });
+        await Bun.write(path, "changed\n");
+        for (const args of [
+          ["resume", "-o", "data"],
+          ["--worker", join(cwd, "data")],
+        ]) {
+          const launch = Bun.spawn([...command(), ...args], {
+            cwd,
+            env: { ...Bun.env, HOME: cwd, PATH: cwd },
+            stderr: "pipe",
+          });
+          expect(await launch.exited).toBe(2);
+          expect(await new Response(launch.stderr).text()).toContain(
+            "Input file changed",
+          );
+        }
       } finally {
         db.close();
       }
@@ -109,7 +128,7 @@ function cli(...args: string[]) {
 
 test("prints the release version without starting a collection", () => {
   const run = cli("--version");
-  expect(run.stdout.toString()).toBe("0.0.4\n");
+  expect(run.stdout.toString()).toBe("0.0.5\n");
   expect(run.stderr.toString()).toBe("");
   expect(run.exitCode).toBe(0);
 });
