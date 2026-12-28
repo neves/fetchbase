@@ -146,7 +146,7 @@ function cli(...args: string[]) {
 
 test("prints the release version without starting a collection", () => {
   const run = cli("--version");
-  expect(run.stdout.toString()).toBe("0.0.7\n");
+  expect(run.stdout.toString()).toBe("0.0.8\n");
   expect(run.stderr.toString()).toBe("");
   expect(run.exitCode).toBe(0);
 });
