@@ -3,7 +3,13 @@ import { join, resolve } from "node:path";
 
 function execute(args: string[]) {
   const run = Bun.spawnSync(args);
-  if (run.exitCode !== 0) throw Error("Service command failed: " + args[0]);
+  if (run.exitCode !== 0) {
+    const detail = run.stderr.toString().trim() || run.stdout.toString().trim();
+    throw Error(
+      `Service command failed: ${args.join(" ")} (exit ${run.exitCode})` +
+        (detail ? ": " + detail : ""),
+    );
+  }
 }
 function systemdArg(value: string) {
   return JSON.stringify(

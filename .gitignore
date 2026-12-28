@@ -8,7 +8,10 @@ dist/
 .env.*
 
 # Local runs can contain credentials and collected data
-fetchbase.toml
+*.toml
+!mise.toml
+*.toml.*.bak
+*.toml.*.tmp
 fetchbase.json
 *.sqlite
 *.sqlite-*

@@ -40,41 +40,51 @@ test("--input reads the file and takes precedence over stdin", async () => {
   }
 });
 
-test("--input works with a persistent import", async () => {
-  const cwd = mkdtempSync(join(tmpdir(), "input-persist-"));
-  const path = join(cwd, "values.txt");
-  try {
-    await Bun.write(path, "a\nb\n");
-    const proc = Bun.spawn(
-      [
-        ...command(),
-        "--persist",
-        "-o",
-        "data",
-        "-i",
-        path,
-        "https://example.test/{}",
-      ],
-      {
-        cwd,
-        stdin: "ignore",
-        stderr: "pipe",
-      },
-    );
-    expect(await proc.exited).toBe(0);
-    const db = new Database(join(cwd, "data.sqlite"));
+test.skipIf(process.platform !== "linux")(
+  "--input works with a persistent import",
+  async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "input-persist-"));
+    const path = join(cwd, "values.txt");
     try {
-      expect(db.query("select key from work order by key").all()).toEqual([
-        { key: "a" },
-        { key: "b" },
-      ]);
+      await Bun.write(path, "a\nb\n");
+      const manager = join(cwd, "systemctl");
+      await Bun.write(manager, '#!/bin/sh\necho "$@" >> commands\n');
+      chmodSync(manager, 0o755);
+      const proc = Bun.spawn(
+        [
+          ...command(),
+          "--persist",
+          "-o",
+          "data",
+          "-i",
+          path,
+          "https://example.test/{}",
+        ],
+        {
+          cwd,
+          env: { ...Bun.env, HOME: cwd, PATH: cwd },
+          stdin: "ignore",
+          stderr: "pipe",
+        },
+      );
+      expect(await proc.exited).toBe(0);
+      expect(await Bun.file(join(cwd, "commands")).text()).toContain(
+        "--user enable --now fetchbase-",
+      );
+      const db = new Database(join(cwd, "data.sqlite"));
+      try {
+        expect(db.query("select key from work order by key").all()).toEqual([
+          { key: "a" },
+          { key: "b" },
+        ]);
+      } finally {
+        db.close();
+      }
     } finally {
-      db.close();
+      rmSync(cwd, { recursive: true, force: true });
     }
-  } finally {
-    rmSync(cwd, { recursive: true, force: true });
-  }
-});
+  },
+);
 
 test("a file input can collect directly from a fixed URL", async () => {
   const cwd = mkdtempSync(join(tmpdir(), "input-fixed-url-"));
@@ -99,7 +109,7 @@ function cli(...args: string[]) {
 
 test("prints the release version without starting a collection", () => {
   const run = cli("--version");
-  expect(run.stdout.toString()).toBe("0.0.3\n");
+  expect(run.stdout.toString()).toBe("0.0.4\n");
   expect(run.stderr.toString()).toBe("");
   expect(run.exitCode).toBe(0);
 });
@@ -383,8 +393,10 @@ test.skipIf(process.platform !== "linux")(
       const run = start(
         "never-store-this",
         "--persist",
-        "-o",
-        "data",
+        "-c",
+        "data.toml",
+        "-p",
+        "4",
         "-H",
         "Authorization: Bearer ${MY_TOKEN}",
         server.url.href,
@@ -396,6 +408,22 @@ test.skipIf(process.platform !== "linux")(
         "enable --now",
       );
       await Bun.write(join(cwd, "fetchbase.toml"), "invalid = true");
+      const config = await Bun.file(base + ".toml").text();
+      expect(Bun.TOML.parse(config)).toMatchObject({
+        parallel: 4,
+        url: server.url.href,
+        headers: { authorization: "Bearer ${MY_TOKEN}" },
+      });
+      await Bun.write(
+        base + ".toml",
+        config.replace("parallel = 4", "parallel = 0"),
+      );
+      expect(await start("", "resume", "-o", "data").exited).toBe(2);
+      expect(await start("", "--worker", base).exited).toBe(2);
+      await Bun.write(
+        base + ".toml",
+        config.replace("parallel = 4", "parallel = 2"),
+      );
       expect(await start("", "--worker", base).exited).toBe(1);
       expect(await Bun.file(base + ".json").json()).toMatchObject({
         status: "waiting",
@@ -406,7 +434,7 @@ test.skipIf(process.platform !== "linux")(
       expect(await start("refreshed", "--worker", base).exited).toBe(0);
       expect(received).toEqual(["Bearer refreshed"]);
       expect(await Bun.file(join(cwd, "commands")).text()).toContain("disable");
-      for (const suffix of [".json", ".sqlite", ".errors.jsonl"]) {
+      for (const suffix of [".toml", ".json", ".sqlite", ".errors.jsonl"]) {
         const text = await Bun.file(base + suffix).text();
         expect(text).not.toContain("never-store-this");
         expect(text).not.toContain("refreshed");
@@ -452,7 +480,23 @@ test.skipIf(process.platform !== "linux")(
       const failed = start("--persist", "-o", "data", server.url.href);
       expect(await failed.exited).toBe(2);
       expect(await new Response(failed.stderr).text()).toContain(
-        "Service command failed",
+        "Service command failed: systemctl --user daemon-reload (exit 1)",
+      );
+      await Bun.write(
+        path,
+        `#!/bin/sh
+if [ "$2" = enable ]; then
+  echo "Failed to enable unit: Permission denied" >&2
+  exit 5
+fi
+`,
+      );
+      const resume = start("resume", "-o", "data");
+      expect(await resume.exited).toBe(2);
+      const message = await new Response(resume.stderr).text();
+      expect(message).toContain("systemctl --user enable --now fetchbase-");
+      expect(message).toContain(
+        "(exit 5): Failed to enable unit: Permission denied",
       );
       await Bun.write(path, '#!/bin/sh\necho "$@" >> commands\n');
       await using run = start("--worker", base);
@@ -528,14 +572,14 @@ test.skipIf(process.platform !== "linux")(
       expect(await stop.exited).toBe(0);
       expect(await run.exited).toBe(0);
       expect(hits).toHaveLength(1);
-      const status = start("status", "-o", "custom");
+      const status = start("status", "-c", "custom.toml");
       expect(await status.exited).toBe(0);
       expect(await new Response(status.stdout).json()).toMatchObject({
         status: "paused",
         completed: 1,
         pending: 1,
       });
-      expect(await start("resume", "-o", "custom").exited).toBe(0);
+      expect(await start("resume", "-c", "custom.toml").exited).toBe(0);
       expect(await start("--worker", base).exited).toBe(0);
       expect(hits).toEqual([server.url + "a", server.url + "b"]);
     } finally {

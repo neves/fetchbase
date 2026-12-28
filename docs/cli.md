@@ -1,4 +1,4 @@
-# Fetchbase 0.0.3
+# Fetchbase 0.0.4
 
 This specification covers the first release. Only the v2.0 roadmap is deferred.
 
@@ -74,11 +74,20 @@ Write results to `fetchbase.sqlite`, progress to `fetchbase.json` and errors to 
 
 ## Configuration
 
-Load an optional `fetchbase.toml` from the current directory using Bun's native TOML parser. Select a different file with `-c PATH`. For every setting, explicit command-line arguments, including URLs, take precedence over TOML values. Use built-in defaults for remaining settings. See [`fetchbase.toml.example`](fetchbase.toml.example) for a complete sample with default values.
+Each collection reads only its own TOML file. The default collection uses
+`fetchbase.toml`. Both `-c` and `-o` accept a collection path with or without
+the final `.toml`. If supplied together they must select the same collection.
+For example, `-c data/viacep.toml` and `-o data/viacep` both use
+`data/viacep.toml` and write `data/viacep.sqlite`, `data/viacep.json` and
+`data/viacep.errors.jsonl`. Remove the old `output` key and name the file
+after the collection instead.
+
+For a new collection the file is optional. Explicit CLI values override TOML
+values and the remaining options use built-in defaults. See
+[`fetchbase.toml.example`](fetchbase.toml.example) for the supported settings.
 
 ```toml
 url = "https://viacep.com.br/ws/{}/json/"
-output = "viacep"
 parallel = 10
 rps = 20
 delay = 100
@@ -144,7 +153,18 @@ Register the run with systemd on Linux, launchd on macOS or Task Scheduler on Wi
 
 For every run using SQLite, acquire an exclusive OS-managed lock for the database before processing. Reject concurrent Fetchbase writers for the same database. The OS must release the lock when the process exits.
 
-Store the effective run configuration in SQLite, keeping credential references separate from secret values. Later TOML edits must not change a resumed run. Mark the import incomplete until all inputs have been committed. If interrupted during import, accept the original list again and skip already imported keys. Never treat a partial import as a complete list.
+Before importing, `--persist` writes the effective settings to the collection
+TOML, including CLI overrides and credential references. A different existing
+file is backed up as `NAME.toml.<unique-id>.bak` before replacement. Keep the
+TOML alongside the database when moving a collection. The worker reads it
+at startup, including after a reboot. Stop the collection before editing
+`parallel`, `rps` or `delay`, then resume to apply the changes.
+
+SQLite stores progress and a fingerprint of the URL, method, body, headers
+and overwrite policy. Changing those fields during a persistent run requires
+a new collection. Restore a missing or damaged TOML before resuming.
+If import is interrupted, replay the original input list with `--persist`.
+Fetchbase skips already imported keys and cannot dispatch a partial import.
 
 After successful import, hand the run to the background service and return control of the terminal to the caller. The service owns the writer lock during collection.
 
@@ -164,7 +184,7 @@ fetchbase resume --retry-uncertain
 fetchbase resume --skip-uncertain
 ```
 
-Use `-o` to select a custom database for any management command. `status` reads progress without taking the writer lock. With `--watch`, refresh the fixed-width terminal display every second. Ctrl+C exits only the viewer.
+Use `-o` or `-c` to select a collection for any management command. `status` reads progress without taking the writer lock. With `--watch`, refresh the fixed-width terminal display every second. Ctrl+C exits only the viewer.
 
 `stop` gracefully stops the service and disables automatic startup while preserving its queue and configuration. `resume` re-enables automatic startup and continues the saved queue in the background without requiring the original input after a completed import.
 
@@ -212,9 +232,10 @@ Calculate `percentage` as `100 * completed / total`. While stdin has an unknown 
 ## SQLite
 
 Fetchbase automatically upgrades older databases the first time it opens them
-for writing. The upgrade keeps saved results, queued work and persistent run
-settings together in one transaction. It then runs `VACUUM` once to return
-unused space to the filesystem. Allow temporary disk space for the rebuild.
+for writing. For a saved run, Fetchbase exports the settings beside the
+database before committing removal of the SQLite settings column. The
+upgrade from the original unversioned schema also runs `VACUUM` once.
+Allow temporary disk space for that rebuild.
 Keep a backup before upgrading if you need to use an older Fetchbase binary.
 Reading the progress file with `status` leaves the database untouched.
 
@@ -238,7 +259,7 @@ WHERE typeof(response_body) = 'text' AND json_valid(response_body);
 
 ## Releases
 
-Current version: `0.0.3`. Increment only the patch until the maintainer explicitly requests a minor release. Roadmap entries do not authorize version bumps.
+Current version: `0.0.4`. Increment only the patch until the maintainer explicitly requests a minor release. Roadmap entries do not authorize version bumps.
 
 Require 100% line, function and branch coverage before distribution builds. Use deterministic tests with local HTTP servers, temporary SQLite databases and simulated clocks.
 

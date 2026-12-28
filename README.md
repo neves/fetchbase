@@ -29,11 +29,11 @@ With [mise](https://mise.jdx.dev/) activated in your shell, install the
 standalone executable globally from GitHub Releases.
 
 ```sh
-mise use -g github:neves/fetchbase@0.0.3
+mise use -g github:neves/fetchbase@0.0.4
 fetchbase --version
 ```
 
-Use `@latest` instead of `@0.0.3` to select the newest release allowed by
+Use `@latest` instead of `@0.0.4` to select the newest release allowed by
 your mise settings.
 
 ## Install with Homebrew
@@ -67,7 +67,7 @@ bun install --frozen-lockfile
 bun src/main.ts --version
 ```
 
-The last command should print `0.0.3`. To install the command for your user,
+The last command should print `0.0.4`. To install the command for your user,
 pack the local checkout and install the resulting archive.
 
 ```sh
@@ -111,6 +111,26 @@ substitution, so two templates using the same values share keys.
 Fetchbase also looks up your public IP using api.ipify.org during real
 collections. Network failures and transient HTTP errors can retry
 indefinitely. Press Ctrl+C once to finish active requests and save progress.
+
+## Collection settings
+
+Each collection has its own optional TOML file. Both `-o cities` and
+`-c cities.toml` select `cities.toml`, `cities.sqlite` and `cities.json`.
+Only the default collection reads `fetchbase.toml`. To migrate an old
+configuration with `output = "cities"`, rename it to `cities.toml` and
+remove the `output` line.
+
+```sh
+fetchbase --persist -o cities -p 5 'https://example.com/{}' -i values.txt
+fetchbase stop -c cities.toml
+# Edit parallel, rps or delay in cities.toml before resuming.
+fetchbase resume -o cities
+```
+
+`--persist` saves the effective settings, including command-line overrides,
+beside the database. Keep both files together. The worker reads the TOML
+on every start. Older persistent runs export their settings on first
+writable open. Fetchbase backs up a differing TOML before replacing it.
 
 ## Build a standalone executable on Linux x64
 

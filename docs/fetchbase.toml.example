@@ -2,9 +2,6 @@
 # read complete URLs from inputs.
 # url = ""
 
-# Base name for the SQLite database, progress JSON and error log.
-output = "fetchbase"
-
 # HTTP method. A configured data body defaults this to POST.
 method = "GET"
 

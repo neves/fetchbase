@@ -5,6 +5,7 @@ import type { Result } from "./results.ts";
 import { workQueue } from "./queue.ts";
 import { batchWriter } from "./batch.ts";
 import { FileBody } from "./body.ts";
+import { resumeSettings } from "./run-config.ts";
 import { savedRun } from "./persistent.ts";
 import { Progress } from "./progress.ts";
 import { schedule } from "./scheduler.ts";
@@ -37,7 +38,8 @@ export async function collect(
   if (saved) {
     if (!settings.persist)
       throw Error("Use resume for a persistent collection");
-    settings = saved.settings;
+
+    settings = await resumeSettings(settings.output, saved.requestId);
     source = [];
   }
   const queue = workQueue(db);

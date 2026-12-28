@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { openDatabase, DatabaseBusy } from "../src/database.ts";
@@ -65,7 +65,7 @@ test("opening a released database upgrades it once without losing results or res
   {
     using writer = openDatabase(path);
     expect(writer.db.query("PRAGMA user_version").get()).toEqual({
-      user_version: 1,
+      user_version: 2,
     });
     expect(
       writer.db
@@ -164,13 +164,13 @@ test("a newer format cannot be silently opened by an older writer", () => {
   const path = tempPath();
   {
     using db = new Database(path);
-    db.exec("PRAGMA user_version=2");
+    db.exec("PRAGMA user_version=3");
   }
   expect(() => openDatabase(path)).toThrow(
-    "Unsupported Fetchbase database version 2",
+    "Unsupported Fetchbase database version 3",
   );
   using db = new Database(path);
-  expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 2 });
+  expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 3 });
 });
 
 test("opens a tuned SQLite database while allowing readers and independent writers", () => {
@@ -218,4 +218,95 @@ test("reports invalid database files and releases the lock after failed setup", 
   await Bun.file(path).delete();
   using db = openDatabase(path);
   expect(db.db.filename).toBe(path);
+});
+
+test("a v1 run exports its settings beside the moved database, keeps an existing TOML backup and never reexports", async () => {
+  const path = tempPath();
+  const output = path.slice(0, -7);
+  const file = output + ".toml";
+  await Bun.write(file, "# old file\nparallel=2");
+  {
+    using db = new Database(path);
+    db.exec(`PRAGMA user_version=1;
+    CREATE TABLE persistent_run(id INTEGER PRIMARY KEY,settings TEXT NOT NULL,complete INTEGER,total INTEGER,skipped INTEGER);
+    INSERT INTO persistent_run VALUES(1,'{"output":"/obsolete/name","headers":{"authorization":"Bearer \${TOKEN}"},"method":"GET","parallel":4,"delay":10,"persist":true,"overwrite":false}',1,42,3);`);
+  }
+  {
+    using writer = openDatabase(path);
+    expect(
+      writer.db
+        .query("SELECT complete,total,skipped FROM persistent_run")
+        .get(),
+    ).toEqual({ complete: 1, total: 42, skipped: 3 });
+    expect(
+      writer.db
+        .query(
+          "SELECT name FROM pragma_table_info('persistent_run') WHERE name='settings'",
+        )
+        .get(),
+    ).toBeNull();
+    const config = Bun.TOML.parse(await Bun.file(file).text());
+    expect(config).toMatchObject({
+      parallel: 4,
+      headers: { authorization: "Bearer ${TOKEN}" },
+    });
+    expect(config).not.toHaveProperty("output");
+    const backups = Array.from(
+      new Bun.Glob("data.toml.*.bak").scanSync({
+        cwd: join(output, ".."),
+        absolute: true,
+      }),
+    );
+    expect(backups).toHaveLength(1);
+    expect(await Bun.file(backups[0]!).text()).toBe("# old file\nparallel=2");
+  }
+  await Bun.write(file, "parallel=9");
+  using again = openDatabase(path);
+  expect(again.db.query("PRAGMA user_version").get()).toEqual({
+    user_version: 2,
+  });
+  expect(await Bun.file(file).text()).toBe("parallel=9");
+});
+
+test("empty v1 run metadata needs no configuration file", async () => {
+  const path = tempPath();
+  {
+    using db = new Database(path);
+    db.exec(
+      "PRAGMA user_version=1; CREATE TABLE persistent_run(id INTEGER PRIMARY KEY,settings TEXT NOT NULL,complete INTEGER,total INTEGER,skipped INTEGER)",
+    );
+  }
+  using writer = openDatabase(path);
+  expect(
+    writer.db.query("SELECT request_id FROM persistent_run").get(),
+  ).toBeNull();
+  expect(await Bun.file(path.replace(".sqlite", ".toml")).exists()).toBe(false);
+});
+
+test("a failed TOML export leaves the old settings and import checkpoint available for retry", async () => {
+  const path = tempPath();
+  const file = path.replace(".sqlite", ".toml");
+  {
+    using db = new Database(path);
+    db.exec(`PRAGMA user_version=1;
+      CREATE TABLE persistent_run(id INTEGER PRIMARY KEY, settings TEXT, complete INTEGER, total INTEGER, skipped INTEGER);
+      INSERT INTO persistent_run VALUES(1,'{"parallel":7}',0,0,0)`);
+  }
+  mkdirSync(file);
+  expect(() => openDatabase(path)).toThrow();
+  {
+    using db = new Database(path);
+    expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 1 });
+    expect(
+      db.query("SELECT settings,complete FROM persistent_run").get(),
+    ).toEqual({ settings: '{"parallel":7}', complete: 0 });
+  }
+  rmSync(file, { recursive: true });
+  using writer = openDatabase(path);
+  expect(writer.db.query("SELECT complete FROM persistent_run").get()).toEqual({
+    complete: 0,
+  });
+  expect(Bun.TOML.parse(await Bun.file(file).text())).toMatchObject({
+    parallel: 7,
+  });
 });

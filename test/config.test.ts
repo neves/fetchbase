@@ -30,7 +30,6 @@ test("the sample TOML uses supported settings and defaults documented by help", 
   const samplePath = join(import.meta.dir, "../docs/fetchbase.toml.example");
   const sample = Bun.TOML.parse(await Bun.file(samplePath).text());
   const optionForSetting: Record<string, string> = {
-    output: "--output",
     method: "--method",
     parallel: "--parallel",
     delay: "--delay",
@@ -49,7 +48,7 @@ test("the sample TOML uses supported settings and defaults documented by help", 
   for (const option of Object.values(optionForSetting))
     expect(help).toContain(option);
 
-  const settings = await loadSettings(argumentsFor(["-c", samplePath]));
+  const settings = await configured(await Bun.file(samplePath).text());
   expect(settings).toMatchObject({
     output: "fetchbase",
     method: "GET",
@@ -67,7 +66,6 @@ test("CLI overrides TOML values and individual headers case-insensitively", asyn
     parallel=15
     rps=5
     delay=60
-    output="test"
     overwrite=true
     data="hello"
     [headers]
@@ -88,7 +86,7 @@ test("CLI overrides TOML values and individual headers case-insensitively", asyn
     parallel: 3,
     delay: 0,
     rps: 5,
-    output: "test",
+    output: "fetchbase",
     overwrite: true,
     method: "POST",
     headers: {
@@ -105,7 +103,7 @@ test("explicit configuration, CLI controls and intentional zeroes", async () => 
       "-c",
       "fetchbase.toml",
       "-o",
-      "other",
+      "fetchbase",
       "-r",
       "2.5",
       "-d",
@@ -114,7 +112,7 @@ test("explicit configuration, CLI controls and intentional zeroes", async () => 
     ),
   ).toMatchObject({
     method: "PUT",
-    output: "other",
+    output: "fetchbase",
     rps: 2.5,
     overwrite: true,
     persist: true,
@@ -129,7 +127,8 @@ test("explicit configuration, CLI controls and intentional zeroes", async () => 
   ).toMatchObject({ method: "PATCH", dryRun: 0 });
 });
 for (const [file, args] of [
-  [null, ["-c", "missing.toml"]],
+  [null, ["-c", "a.toml", "-o", "b"]],
+  [null, ["-o", ".toml"]],
   ["[invalid", []],
   ["typo=1", []],
   ["parallel=0", []],
@@ -153,3 +152,28 @@ for (const [file, args] of [
   test(`rejects ${file} ${args.join(" ")}`, async () => {
     await expect(configured(file, ...args)).rejects.toThrow();
   });
+
+test("both selectors read only the chosen collection and derive its output stem", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "collections-"));
+  try {
+    await Bun.write(join(dir, "fetchbase.toml"), "invalid = true");
+    await Bun.write(join(dir, "cities.toml"), "parallel=7");
+    for (const args of [
+      ["-c", "cities.toml"],
+      ["-o", "cities"],
+      ["-c", "cities"],
+      ["-o", "cities.toml"],
+      ["-c", "./cities.toml", "-o", "cities"],
+    ]) {
+      expect(await loadSettings(argumentsFor(args), dir)).toMatchObject({
+        output: "cities",
+        parallel: 7,
+      });
+    }
+    expect(
+      await loadSettings(argumentsFor(["-c", "other.toml"]), dir),
+    ).toMatchObject({ output: "other", parallel: 1 });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

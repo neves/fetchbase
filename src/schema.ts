@@ -1,3 +1,5 @@
+import { legacySettings, writeSettings } from "./config.ts";
+import { requestIdentity } from "./run-config.ts";
 import type { Database } from "bun:sqlite";
 import { headerStore, targetStore } from "./metadata.ts";
 
@@ -104,11 +106,47 @@ function migrateQueue(db: Database) {
   db.run("DROP TABLE old_work");
 }
 
+function migrateRun(db: Database) {
+  db.exec(`CREATE TABLE IF NOT EXISTS persistent_run(
+    id INTEGER PRIMARY KEY CHECK(id=1),request_id TEXT NOT NULL,
+    complete INTEGER NOT NULL DEFAULT 0,total INTEGER NOT NULL DEFAULT 0,
+    skipped INTEGER NOT NULL DEFAULT 0)`);
+  if (
+    db
+      .query(
+        "SELECT 1 FROM pragma_table_info('persistent_run') WHERE name='settings'",
+      )
+      .get()
+  ) {
+    const row = db
+      .query<{ settings: string }, []>("SELECT settings FROM persistent_run")
+      .get();
+    db.exec(
+      "ALTER TABLE persistent_run ADD COLUMN request_id TEXT NOT NULL DEFAULT ''; ALTER TABLE persistent_run DROP COLUMN settings",
+    );
+    if (row) {
+      const settings = legacySettings(
+        db.filename.replace(/\.sqlite$/, ""),
+        row.settings,
+      );
+      db.run("UPDATE persistent_run SET request_id=?", [
+        requestIdentity(settings),
+      ]);
+      writeSettings(settings);
+    }
+  }
+  db.run("PRAGMA user_version=2");
+}
+
 export function ensureSchema(db: Database) {
   const { user_version } = db
     .query<{ user_version: number }, []>("PRAGMA user_version")
     .get()!;
-  if (user_version === 1) return;
+  if (user_version === 2) return;
+  if (user_version === 1) {
+    db.transaction(() => migrateRun(db))();
+    return;
+  }
   if (user_version !== 0)
     throw Error("Unsupported Fetchbase database version " + user_version);
 
@@ -131,7 +169,8 @@ export function ensureSchema(db: Database) {
     }
     if (work) migrateQueue(db);
     db.exec(requestsView);
-    db.exec("CREATE INDEX work_due ON work(state,due); PRAGMA user_version=1");
+    db.run("CREATE INDEX work_due ON work(state,due)");
+    migrateRun(db);
     return original || results || work;
   })();
   // VACUUM cannot run in the transaction. Return the old pages to disk

@@ -22,8 +22,8 @@ const usage = `Usage: fetchbase [options] [URL ...]
 Read one input per line from stdin when no values are given.
 Use -i, --input FILE to read values from a file instead of stdin.
 
-  -c, --config FILE    Read settings from FILE (default: fetchbase.toml)
-  -o, --output NAME    Base name for data and logs (default: fetchbase)
+  -c, --config FILE    Same as -o, with optional .toml suffix
+  -o, --output NAME    Collection name or TOML path (default: fetchbase)
   -i, --input FILE     Read one input per line from FILE
   -H, --header K:V     Set a request header, repeatable
   -d, --data BODY      Set request body and default to POST

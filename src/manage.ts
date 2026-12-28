@@ -1,7 +1,8 @@
 import { resolve } from "node:path";
 import { existsSync, statSync } from "node:fs";
 import type { Arguments } from "./arguments.ts";
-import { loadSettings } from "./config.ts";
+import { resumeSettings } from "./run-config.ts";
+import { collectionBase } from "./config.ts";
 import { registration } from "./background.ts";
 import { DatabaseBusy, openDatabase } from "./database.ts";
 import { savedRun } from "./persistent.ts";
@@ -36,9 +37,7 @@ async function show(base: string, watch: boolean) {
 }
 
 export async function manage(args: Arguments) {
-  const output = resolve(
-    args.values.output ?? (await loadSettings(args)).output,
-  );
+  const output = resolve(collectionBase(args.values));
   if (args.command === "status") return show(output, !!args.values.watch);
   const path = output + ".sqlite";
   if (!existsSync(path)) throw Error("No saved run");
@@ -61,7 +60,9 @@ export async function manage(args: Arguments) {
   }
   {
     using writer = openDatabase(path);
-    if (!savedRun(writer.db)) throw Error("No saved run");
+    const run = savedRun(writer.db);
+    if (!run) throw Error("No saved run");
+    await resumeSettings(output, run.requestId);
     workQueue(writer.db);
     if (args.values["retry-uncertain"])
       writer.db.run(

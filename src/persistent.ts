@@ -1,21 +1,19 @@
 import type { Database } from "bun:sqlite";
-import type { Settings } from "./config.ts";
+import { writeSettings, type Settings } from "./config.ts";
 import { inputsFor } from "./inputs.ts";
-import { sensitive } from "./requests.ts";
+import { requestIdentity, resumeSettings } from "./run-config.ts";
+import { ensureSchema } from "./schema.ts";
 import { workQueue } from "./queue.ts";
 
 type Snapshot = {
-  settings: string;
+  request_id: string;
   complete: number;
   total: number;
   skipped: number;
 };
 
 function snapshot(db: Database) {
-  db.run(`CREATE TABLE IF NOT EXISTS persistent_run(
-   id INTEGER PRIMARY KEY CHECK(id=1),settings TEXT NOT NULL,
-   complete INTEGER NOT NULL DEFAULT 0,total INTEGER NOT NULL DEFAULT 0,
-   skipped INTEGER NOT NULL DEFAULT 0)`);
+  ensureSchema(db);
   return db.query<Snapshot, []>("SELECT * FROM persistent_run").get();
 }
 
@@ -25,7 +23,7 @@ export function savedRun(db: Database) {
   if (!row.complete)
     throw Error("Import incomplete. Replay the original list with --persist");
   return {
-    settings: JSON.parse(row.settings) as Settings,
+    requestId: row.request_id,
     total: row.total,
     skipped: row.skipped,
   };
@@ -40,22 +38,17 @@ export async function importRun(
 ) {
   const row = snapshot(db);
   if (row?.complete) throw Error("Run already imported. Use resume");
-  if (row) settings = JSON.parse(row.settings);
-  else {
-    for (const [name, value] of Object.entries(settings.headers)) {
-      if (
-        sensitive.has(name) &&
-        !/^(?:(?:Bearer|Basic) )?\$\{[A-Za-z_][A-Za-z0-9_]*\}$/i.test(value)
-      )
-        throw Error("Use an environment variable reference for " + name);
-    }
-    const url = args[0]?.trim();
-    if (url && /^https?:\/\//i.test(url)) settings = { ...settings, url };
-    const target = URL.parse(settings.url ?? "");
-    if (target?.username || target?.password) throw Error("Invalid HTTP URL");
-    db.run("INSERT INTO persistent_run(id,settings) VALUES(1,?)", [
-      JSON.stringify(settings),
-    ]);
+  const url = args[0]?.trim();
+  if (url && /^https?:\/\//i.test(url)) settings = { ...settings, url };
+  if (row) {
+    const saved = await resumeSettings(settings.output, row.request_id);
+    if (requestIdentity(settings) !== row.request_id)
+      throw Error("Replay the original request settings");
+    settings = saved;
+  } else {
+    const identity = requestIdentity(settings);
+    writeSettings(settings);
+    db.run("INSERT INTO persistent_run(id,request_id) VALUES(1,?)", [identity]);
   }
   const queue = workQueue(db);
   db.run(

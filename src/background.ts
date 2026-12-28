@@ -1,3 +1,4 @@
+import { resumeSettings } from "./run-config.ts";
 import { missingCredential } from "./requests.ts";
 import { appendFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -46,7 +47,8 @@ export async function worker(output: string) {
   const run = savedRun(writer.db);
   if (!run) throw Error("No saved run");
   const progress = new Progress();
-  const name = missingCredential(run.settings.headers);
+  const settings = await resumeSettings(output, run.requestId);
+  const name = missingCredential(settings.headers);
   if (name) {
     progress.due = Date.now() + 60000;
     report(output, progress, "waiting");
@@ -60,12 +62,7 @@ export async function worker(output: string) {
     // Let the service manager restart with a fresh environment in one minute.
     return 1;
   }
-  const status = await runCollection(
-    writer.db,
-    { ...run.settings, output },
-    [],
-    progress,
-  );
+  const status = await runCollection(writer.db, settings, [], progress);
   await registration(output).remove();
   if (status === "completed" && !progress.uncertain)
     writer.db.run("DELETE FROM persistent_run");

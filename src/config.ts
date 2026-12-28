@@ -1,9 +1,15 @@
+import {
+  existsSync,
+  readFileSync,
+  writeFileSync,
+  renameSync,
+  rmSync,
+} from "node:fs";
 import { resolve } from "node:path";
 import type { Arguments } from "./arguments.ts";
 
 const keys = new Set([
   "url",
-  "output",
   "method",
   "data",
   "headers",
@@ -16,17 +22,35 @@ const keys = new Set([
 ]);
 const token = /^[!#$%&'*+.^_`|~0-9a-z-]+$/i;
 
+export function collectionBase(
+  { output, config }: Arguments["values"],
+  cwd = process.cwd(),
+) {
+  const stem = (name: string) =>
+    text("collection name", name.replace(/\.toml$/, ""))!;
+  if (
+    output !== undefined &&
+    config !== undefined &&
+    resolve(cwd, stem(output)) !== resolve(cwd, stem(config))
+  )
+    throw Error("-c and -o must name the same collection");
+  return stem(output ?? config ?? "fetchbase");
+}
+
 async function readConfig(
-  cwd: string,
-  path?: string,
+  path: string,
+  required: boolean,
 ): Promise<Record<string, unknown>> {
-  const file = Bun.file(resolve(cwd, path ?? "fetchbase.toml"));
-  if (path === undefined && !(await file.exists())) return {};
+  const file = Bun.file(path);
+  if (!(await file.exists())) {
+    if (required) throw Error("Missing collection configuration: " + path);
+    return {};
+  }
   let settings: Record<string, unknown>;
   try {
     settings = { ...Bun.TOML.parse(await file.text()) };
   } catch {
-    throw new Error("Could not read or parse TOML configuration");
+    throw new Error("Could not read or parse TOML configuration: " + path);
   }
   for (const key of Object.keys(settings)) {
     if (!keys.has(key)) throw new Error(`Unknown configuration key: ${key}`);
@@ -84,7 +108,19 @@ function headersFrom(table: unknown, entries: string[]) {
 }
 
 export async function loadSettings({ values }: Arguments, cwd = process.cwd()) {
-  const file = await readConfig(cwd, values.config);
+  const output = collectionBase(values, cwd);
+  return parseSettings(
+    output,
+    await readConfig(resolve(cwd, output + ".toml"), false),
+    values,
+  );
+}
+
+function parseSettings(
+  output: string,
+  file: Record<string, unknown>,
+  values: Arguments["values"],
+) {
   const data = text("data", values.data ?? file.data);
   const method = (
     text("method", values.method ?? file.method) ??
@@ -102,7 +138,7 @@ export async function loadSettings({ values }: Arguments, cwd = process.cwd()) {
     throw new Error("Cannot persist a dry run");
   return {
     url: text("url", file.url),
-    output: text("output", values.output ?? file.output) ?? "fetchbase",
+    output,
     method,
     data,
     headers: headersFrom(file.headers ?? {}, values.header ?? []),
@@ -116,3 +152,33 @@ export async function loadSettings({ values }: Arguments, cwd = process.cwd()) {
 }
 
 export type Settings = Awaited<ReturnType<typeof loadSettings>>;
+
+export function legacySettings(output: string, json: string) {
+  return parseSettings(output, JSON.parse(json), { persist: true });
+}
+
+export async function persistentSettings(output: string) {
+  return parseSettings(output, await readConfig(output + ".toml", true), {
+    persist: true,
+  });
+}
+
+export function writeSettings(settings: Settings) {
+  const { output, dryRun, ...config } = settings;
+  const path = output + ".toml";
+  const contents = Bun.TOML.stringify(config);
+  const previous = existsSync(path) ? readFileSync(path) : undefined;
+  if (previous?.toString() === contents) return;
+  const tmp = path + "." + Bun.randomUUIDv7() + ".tmp";
+  try {
+    writeFileSync(tmp, contents, { flag: "wx", mode: 0o600 });
+    if (previous)
+      writeFileSync(path + "." + Bun.randomUUIDv7() + ".bak", previous, {
+        flag: "wx",
+        mode: 0o600,
+      });
+    renameSync(tmp, path);
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+}
