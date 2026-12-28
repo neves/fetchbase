@@ -23,6 +23,30 @@ fetchbase --version
 To choose another directory, set `FETCHBASE_INSTALL_DIR` on the `sh` side
 of the pipe. No administrator privileges are required.
 
+## Install with mise
+
+With [mise](https://mise.jdx.dev/) activated in your shell, install the
+standalone executable globally from GitHub Releases.
+
+```sh
+mise use -g github:neves/fetchbase@0.0.3
+fetchbase --version
+```
+
+Use `@latest` instead of `@0.0.3` to select the newest release allowed by
+your mise settings.
+
+## Install with Homebrew
+
+On macOS or Linux, add this repository as a [Homebrew](https://brew.sh/) tap
+and install the binary for your CPU.
+
+```sh
+brew tap neves/fetchbase https://github.com/neves/fetchbase.git
+brew install neves/fetchbase/fetchbase
+fetchbase --version
+```
+
 ## Windows
 
 Download the matching `fetchbase-windows-x64.exe` or `fetchbase-windows-arm64.exe`
