@@ -75,7 +75,16 @@ export async function manage(args: Arguments) {
     const run = savedRun(writer.db);
     if (!run) throw Error("No saved run");
     const settings = await resumeSettings(output, run.requestId);
-    if (settings.input) fileCheckpoint(writer.db, settings.input);
+    if (settings.input)
+      fileCheckpoint(
+        writer.db,
+        settings.input,
+        args.values["retry-uncertain"]
+          ? "retry"
+          : args.values["skip-uncertain"]
+            ? "skip"
+            : undefined,
+      );
     workQueue(writer.db);
     if (args.values["retry-uncertain"])
       writer.db.run(

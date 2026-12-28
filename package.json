@@ -8,11 +8,13 @@
   },
   "files": [
     "src",
+    "packages/bun-sqlite-backup/src",
     "LICENSE",
     "docs/cli.md",
     "docs/fetchbase.toml.example"
   ],
   "packageManager": "bun@1.5.0",
+  "workspaces": ["packages/*"],
   "devDependencies": {
     "@types/bun": "1.5.0",
     "@types/istanbul-lib-coverage": "2.0.6",
@@ -25,6 +27,6 @@
     "coverage": "bun scripts/coverage.ts",
     "test:package": "bun scripts/test-package.ts",
     "package": "bun run verify && bun run test:package && bun scripts/package.ts",
-    "verify": "bun check && bun lint src test scripts && bun fmt --check src test scripts && bun run coverage"
+    "verify": "bun check && bun check --project packages/bun-sqlite-backup && bun check --project packages/bun-s3-test-server && bun lint src test scripts packages && bun fmt --check src test scripts packages && bun run coverage"
   }
 }

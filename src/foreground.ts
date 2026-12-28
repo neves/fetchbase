@@ -24,6 +24,9 @@ export async function foreground(
   const missing = missingCredential(settings.headers);
   if (missing) throw Error("Missing environment variable: " + missing);
   using writer = openDatabase(settings.output + ".sqlite");
+  await using _backup = settings.backup?.enabled
+    ? await (await import("./backup.ts")).automaticBackup(writer.db, settings)
+    : undefined;
   return (
     (await runCollection(writer.db, settings, source, new Progress())) ===
     "interrupted"

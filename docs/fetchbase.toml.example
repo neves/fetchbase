@@ -33,3 +33,15 @@ overwrite = false
 
 # No additional headers by default.
 [headers]
+
+# Optional S3 backups. Use a unique prefix per collection and credentials
+# from the writer's environment. Set enabled = false for manual backups only.
+# [backup]
+# url = "s3://my-bucket/fetchbase/cities"
+# enabled = true
+# interval = 30             # seconds between sync attempts
+# snapshot-interval = 86400 # seconds between full snapshots
+# compression = "zstd"      # use "none" to store raw SQLite parts
+# retention = "7d"          # optional, enables history and automatic deletion
+# region = "us-east-1"
+# endpoint = "https://storage.example.com"

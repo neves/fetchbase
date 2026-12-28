@@ -1,6 +1,6 @@
 # Fetchbase 0.0.7
 
-This specification covers the first release. Only the v2.0 roadmap is deferred.
+This specification covers the CLI and collection configuration.
 
 ## Installation and execution
 
@@ -103,6 +103,106 @@ Accept = "application/json"
 Support environment variable references such as `Authorization = "Bearer ${API_TOKEN}"` in TOML. Persist only credential references. Never write resolved secrets to stored configuration, results, logs or previews.
 
 Validate arguments and configuration before starting a run. Reject unknown options, unknown configuration keys and invalid values immediately with an explanatory message. This validation is separate from operational retries.
+
+## S3 backup and restore
+
+Add a table to the collection TOML to enable automatic backups.
+
+```toml
+[backup]
+url = "s3://my-bucket/fetchbase/cities"
+enabled = true
+interval = 30
+snapshot-interval = 86400
+compression = "zstd"
+# retention = "7d"
+region = "us-east-1"
+# endpoint = "https://storage.example.com"
+```
+
+Use a dedicated bucket prefix per collection with a single publisher.
+Supply AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and, when needed,
+AWS_SESSION_TOKEN in the writer's environment. A background service needs
+its own environment. Keep secrets out of TOML. Use a trusted private bucket
+and an HTTPS endpoint outside local tests. Restore executes the saved SQLite
+schema and reads the saved TOML. Checksums detect damaged parts but do not
+authenticate the manifest.
+
+Only url is required. Prefix components accept letters, numbers, periods,
+underscores and hyphens. The optional endpoint is an HTTP(S) origin for an
+S3-compatible service. Set enabled to false for manual use only. Omitting
+the table disables automatic backups. Dry runs never access S3.
+
+Both intervals are positive integer seconds. A foreground run or persistent
+worker starts a full snapshot when collection starts, after persistent import
+and credential checks. Every interval (default 30), it uploads changed rows
+and deletions since the previous publication. Idle intervals skip the upload.
+The first sync due after snapshot-interval (default 86400) starts a new chain.
+A graceful stop waits for outstanding uploads and performs one final sync.
+Completing a persistent file run drops checkpoint tables and requires a new
+snapshot. Staging a part uses local disk and synchronous SQLite work. Uploads
+run asynchronously. Failed uploads warn and retry at the next interval.
+A final failure leaves local results intact and prints a warning.
+
+```sh
+fetchbase backup -c cities.toml
+fetchbase backup s3://my-bucket/fetchbase/cities -o cities --region us-east-1
+fetchbase restore s3://my-bucket/fetchbase/cities -o recovered
+fetchbase restore -c cities.toml --endpoint https://storage.example.com
+fetchbase restore s3://my-bucket/fetchbase/cities --at 2026-12-25T14:30:00Z -o earlier
+```
+
+The optional positional URL, --endpoint and --region override the TOML for
+these commands. A manual backup takes the collection lock and writes a full
+snapshot of an existing database. Stop a running writer first. The manifest
+includes the collection TOML settings, excluding comments and transient CLI
+overrides. Use environment references for sensitive headers. Treat response
+data, URLs, bodies and other configuration values as private. External input
+files, progress JSON and error logs are excluded. Keep the original input
+file separately with its absolute path, size and modification time intact.
+
+Restore checks each part, SQLite integrity and foreign keys before publishing
+a new database. It refuses existing databases and SQLite sidecars. The target
+filesystem must support hard links. A missing TOML is created with automatic
+backup disabled to protect the source prefix. An existing TOML is preserved
+and must match the saved request settings before resume. Review the target
+prefix before enabling backups. Restore never starts HTTP collection.
+
+Pending non-idempotent requests
+become uncertain because a later attempt may already have reached the remote
+service. For a restored non-idempotent file run, resume requires an explicit
+choice if unread input remains. Use --retry-uncertain to send those inputs
+and retry uncertain work, or --skip-uncertain to discard both.
+
+### Compression, history and retention
+
+The CLI streams each snapshot and incremental part through Zstandard by
+default. Set `compression = "none"` to keep new parts uncompressed. Restore
+detects the codec per part and verifies the stored bytes before decoding.
+Existing uncompressed backups remain readable. Provide temporary disk space
+for both the raw and compressed part. The manifest and TOML remain plaintext.
+
+Automatic deletion is off by default. Set `retention = "7d"` to archive the
+previous manifest under `history/` on each full snapshot, including manual
+backups. Use a positive integer followed by h, d or w for hours, days or
+weeks. Grant the publisher read, write, list and delete access restricted
+to this collection. Keep a single publisher and use a strongly consistent
+object store. Avoid independent lifecycle rules on referenced objects.
+
+After publishing a full snapshot, Fetchbase removes archived chains whose
+last capture is older than the window. It preserves every part referenced
+by the current or any retained chain. Failed cleanup warns and retries on
+the next full snapshot. There is no separate cleanup daemon. Expired chains
+can remain longer when a collection is idle. Removing retention stops future
+archiving and cleanup. Objects with no known manifest, including orphaned
+uploads, are left alone. Versioned buckets may retain older object versions.
+
+Restore defaults to the latest published state. With `--at`, supply an ISO
+timestamp including seconds and a time zone. Fetchbase lists the history
+and restores the most recent available capture at or before that time. It
+fails if no qualifying capture exists. Recovery granularity follows the
+actual snapshots and increments. A legacy manifest without timestamps is
+dated when first archived. Earlier capture times cannot be reconstructed.
 
 ## Exit codes
 
@@ -327,7 +427,3 @@ fetchbase-windows-x64.exe
 fetchbase-windows-arm64.exe
 checksums.txt
 ```
-
-## v2.0
-
-Continuously back up SQLite to S3 for cross-machine recovery. Optimize storage once representative measurements from real runs are available.

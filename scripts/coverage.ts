@@ -6,8 +6,8 @@ import { createCoverageMap } from "istanbul-lib-coverage";
 
 const directory = mkdtempSync(join(tmpdir(), "fetchbase-coverage-"));
 try {
-  const sources = Array.from(
-    new Bun.Glob("src/**/*.ts").scanSync({ absolute: true }),
+  const sources = ["src/**/*.ts", "packages/*/src/**/*.ts"].flatMap((pattern) =>
+    Array.from(new Bun.Glob(pattern).scanSync({ absolute: true })),
   );
   if (!sources.length) throw new Error("No source files found");
   // Prepare sources once for all CLI subprocesses and the test runner.

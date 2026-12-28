@@ -1,0 +1,31 @@
+# Copy to bun-sqlite-backup.toml. Use a private, unique prefix per database.
+# Supply AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY in the environment.
+region = "us-east-1"
+sync-interval = "30s"
+compression = "zstd"
+
+# For MinIO or another S3-compatible service, uncomment these options.
+# endpoint = "http://localhost:9000"
+# force-path-style = true
+
+[snapshot]
+interval = "24h"
+# Uncomment to archive previous chains and delete expired backups.
+# retention = "7d"
+
+[[dbs]]
+path = "fruits.db"
+
+[dbs.replica]
+url = "s3://mybkt/fruits.db"
+
+# Optional second database with its own settings.
+# [[dbs]]
+# path = "orders.db"
+# [dbs.snapshot]
+# interval = "12h"
+# [dbs.replica]
+# type = "s3"
+# bucket = "mybkt"
+# path = "orders.db"
+# sync-interval = "1s"

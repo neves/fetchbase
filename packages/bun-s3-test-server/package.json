@@ -1,0 +1,24 @@
+{
+  "name": "bun-s3-test-server",
+  "version": "0.0.0",
+  "private": true,
+  "description": "In-memory HTTP fixture for Bun S3Client tests",
+  "license": "MIT",
+  "type": "module",
+  "exports": "./src/index.ts",
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "bun": ">=1.5.0"
+  },
+  "devDependencies": {
+    "@types/bun": "1.5.0"
+  },
+  "scripts": {
+    "test": "bun test ./test",
+    "verify": "bun check && bun lint src test && bun fmt --check src test && bun run test"
+  }
+}

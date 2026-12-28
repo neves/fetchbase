@@ -13,6 +13,24 @@
         "istanbul-lib-instrument": "6.0.3",
       },
     },
+    "packages/bun-s3-test-server": {
+      "name": "bun-s3-test-server",
+      "version": "0.0.0",
+      "devDependencies": {
+        "@types/bun": "1.5.0",
+      },
+    },
+    "packages/bun-sqlite-backup": {
+      "name": "bun-sqlite-backup",
+      "version": "0.0.0",
+      "bin": {
+        "bun-sqlite-backup": "./src/cli.ts",
+      },
+      "devDependencies": {
+        "@types/bun": "1.5.0",
+        "bun-s3-test-server": "workspace:*",
+      },
+    },
   },
   "packages": {
     "@babel/code-frame": ["@babel/code-frame@7.29.20", "", { "dependencies": { "@babel/helper-validator-identifier": "^7.29.20", "js-tokens": "^4.0.0", "picocolors": "^1.1.1" } }, "sha512-ftjFDL2cqMzvvK/x59SijatQjZM4E3T3bPdE7SyLerjEKvoVwQ6KZHGNqadPM75GWCIWNf6oH5HhF+0zP1bVIA=="],
@@ -74,6 +92,10 @@
     "baseline-browser-mapping": ["baseline-browser-mapping@2.11.46", "", { "bin": { "baseline-browser-mapping": "dist/cli.cjs" } }, "sha512-Jk24mGVzPSBapc3c6BQYCfVl0utM/TSF2m45rv7N751py9N6Xyfu+gDyAXEUxxREstjLmpCgHq4ucYuQaP9BQQ=="],
 
     "browserslist": ["browserslist@4.30.0", "", { "dependencies": { "baseline-browser-mapping": "^2.11.45", "caniuse-lite": "^1.0.30001835", "electron-to-chromium": "^1.5.513", "node-releases": "^2.0.70", "update-browserslist-db": "^1.4.0" }, "bin": { "browserslist": "cli.js" } }, "sha512-t4ozzUM4hG9tl8A7aKwCVFmXBSbKDkYeduivsnuYQ50ZremInN4uYkxAq4AnwqLxOp03cC4cMf3Dl2VkCxOUEQ=="],
+
+    "bun-s3-test-server": ["bun-s3-test-server@workspace:packages/bun-s3-test-server"],
+
+    "bun-sqlite-backup": ["bun-sqlite-backup@workspace:packages/bun-sqlite-backup"],
 
     "bun-types": ["bun-types@1.5.0", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-HRxf3tNMrtEtkN0nxmBQYyMGxXufB67mFDxuDqxjvBsPsl7w1sdegPZbB7m8I57YhK+wMCNQt3yaKI4NFATr6w=="],
 

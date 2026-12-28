@@ -30,11 +30,32 @@ function validate(path: string, checkpoint: Checkpoint) {
     throw Error("Input file changed since registration: " + path);
 }
 
-export function fileCheckpoint(db: Database, path: string) {
+export function fileCheckpoint(
+  db: Database,
+  path: string,
+  decision?: "retry" | "skip",
+) {
   const checkpoint = db
     .query<Checkpoint, []>("SELECT * FROM file_input")
     .get()!;
   validate(path, checkpoint);
+  if (
+    db
+      .query("SELECT 1 FROM sqlite_schema WHERE name='restored_unread_file'")
+      .get()
+  ) {
+    if (!decision)
+      throw Error(
+        "Restored file may repeat requests. Choose --retry-uncertain to send unread inputs or --skip-uncertain to discard them",
+      );
+    db.transaction(() => {
+      if (decision === "skip") {
+        db.run("UPDATE file_input SET offset=size");
+        checkpoint.offset = checkpoint.size;
+      }
+      db.run("DROP TABLE restored_unread_file");
+    })();
+  }
   return checkpoint;
 }
 

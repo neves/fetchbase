@@ -83,6 +83,9 @@ export async function worker(output: string) {
     // Let the service manager restart with a fresh environment in one minute.
     return 1;
   }
+  await using _backup = settings.backup?.enabled
+    ? await (await import("./backup.ts")).automaticBackup(writer.db, settings)
+    : undefined;
   const status = await runCollection(writer.db, settings, [], progress);
   await registration(output).remove();
   if (status === "completed" && !progress.uncertain)

@@ -15,6 +15,8 @@ import { schedule, simulate } from "./scheduler.ts";
 const usage = `Usage: fetchbase [options] [URL ...]
        fetchbase [options] 'https://example.com/{}' [VALUE ...]
 
+       fetchbase backup [s3://BUCKET/PREFIX] [-o NAME] [--endpoint URL] [--region REGION]
+       fetchbase restore [s3://BUCKET/PREFIX] [--at ISO-TIME] [-o NAME] [--endpoint URL] [--region REGION]
        fetchbase status [--watch] [-o NAME]
        fetchbase stop [-o NAME]
        fetchbase resume [--retry-uncertain | --skip-uncertain] [-o NAME]
@@ -51,7 +53,10 @@ try {
       fstatSync(0).isCharacterDevice())
   )
     console.log(usage);
-  else if (
+  else if (args.command === "backup" || args.command === "restore") {
+    const { backupCommand } = await import("./backup.ts");
+    await backupCommand(args);
+  } else if (
     args.command === "status" ||
     args.command === "stop" ||
     args.command === "resume"

@@ -18,6 +18,9 @@ const options = {
   "monitor-interval": { type: "string" },
   "dry-run": { type: "string" },
   persist: { type: "boolean" },
+  at: { type: "string" },
+  endpoint: { type: "string" },
+  region: { type: "string" },
   upgrade: { type: "boolean" },
   watch: { type: "boolean" },
   "retry-uncertain": { type: "boolean" },
@@ -25,6 +28,8 @@ const options = {
 } as const;
 
 const commands = {
+  backup: ["output", "config", "endpoint", "region"],
+  restore: ["at", "output", "config", "endpoint", "region"],
   status: ["output", "config", "watch"],
   stop: ["output", "config"],
   resume: ["output", "config", "retry-uncertain", "skip-uncertain"],
@@ -56,9 +61,9 @@ export function argumentsFor(argv: string[]) {
   if (values.upgrade) command = "upgrade";
   else if (
     first?.kind === "positional" &&
-    ["status", "stop", "resume"].includes(first.value)
+    ["status", "stop", "resume", "backup", "restore"].includes(first.value)
   ) {
-    command = first.value as "status" | "stop" | "resume";
+    command = first.value as keyof typeof commands;
     inputs.shift();
   }
   if (command === "collect") {
@@ -68,12 +73,17 @@ export function argumentsFor(argv: string[]) {
         (inputs.length === 1 && !/^https?:\/\//i.test(inputs[0]!)))
     )
       throw new Error("--input cannot be combined with positional values");
+    if (values.at !== undefined) throw Error("--at requires restore");
+    if (values.endpoint !== undefined || values.region !== undefined)
+      throw Error("--endpoint and --region require backup or restore");
     if (values.watch || values["retry-uncertain"] || values["skip-uncertain"])
       throw new Error("Management options require status or resume");
     if (values.persist && values["dry-run"] !== undefined)
       throw new Error("Cannot persist a dry run");
   } else {
-    if (inputs.length) throw new Error(`${command} takes no inputs`);
+    if (command === "backup" || command === "restore") {
+      if (inputs.length > 1) throw Error("Expected one S3 URL");
+    } else if (inputs.length) throw new Error(`${command} takes no inputs`);
     for (const option of Object.keys(values)) {
       if (!commands[command].includes(option))
         throw new Error(`Invalid option for ${command}: --${option}`);

@@ -1,0 +1,31 @@
+{
+  "name": "bun-sqlite-backup",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Incremental SQLite backups for Bun using a transactional outbox",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "bun-sqlite-backup": "./src/cli.ts"
+  },
+  "exports": "./src/index.ts",
+  "files": [
+    "src",
+    "README.md",
+    "bun-sqlite-backup.toml.example",
+    "LICENSE"
+  ],
+  "engines": {
+    "bun": ">=1.5.0"
+  },
+  "devDependencies": {
+    "bun-s3-test-server": "workspace:*",
+    "@types/bun": "1.5.0"
+  },
+  "scripts": {
+    "build": "bun build --compile --aot --trim src/cli.ts --outfile dist/bun-sqlite-backup",
+    "test": "bun test ./test",
+    "test:binary": "bun run build && BSB_TEST_BINARY=1 bun test ./test/cli.test.ts",
+    "verify": "bun check && bun lint src test && bun fmt --check src test && bun run test"
+  }
+}

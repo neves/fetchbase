@@ -132,6 +132,33 @@ beside the database. Keep both files together. The worker reads the TOML
 on every start. Older persistent runs export their settings on first
 writable open. Fetchbase backs up a differing TOML before replacing it.
 
+## Back up a collection to S3
+
+Set AWS credentials in the writer's environment and add this table to
+`cities.toml` for automatic backups during collection.
+
+```toml
+[backup]
+url = "s3://my-bucket/fetchbase/cities"
+interval = 30
+```
+
+To take a manual snapshot of a stopped collection and restore it under a
+new name, run the following commands.
+
+```sh
+fetchbase backup -c cities.toml
+fetchbase restore s3://my-bucket/fetchbase/cities -o recovered
+```
+
+Backups use Zstandard compression by default. Add `retention = "7d"` to
+keep a week of recovery history and enable automatic cleanup. Restore a
+specific point with `--at 2026-12-25T14:30:00Z`.
+
+Use a trusted private bucket. Keep external input files separately. See
+[backup and restore](docs/cli.md#s3-backup-and-restore) for custom endpoints,
+snapshot rotation and precautions before resuming a restored collection.
+
 ## Build a standalone executable on Linux x64
 
 From the checkout, run the tests, package checks and native build.

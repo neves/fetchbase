@@ -9,6 +9,7 @@ import { dirname, resolve } from "node:path";
 import type { Arguments } from "./arguments.ts";
 
 const keys = new Set([
+  "backup",
   "input",
   "url",
   "method",
@@ -41,7 +42,7 @@ export function collectionBase(
   return stem(output ?? config ?? "fetchbase");
 }
 
-async function readConfig(
+export async function readConfig(
   path: string,
   required: boolean,
 ): Promise<Record<string, unknown>> {
@@ -163,7 +164,94 @@ function monitorSettings(
   return { url, method: method ?? "POST", interval: interval ?? 60 };
 }
 
-function parseSettings(
+export function retentionMs(value: string) {
+  const units = { h: 3600000, d: 86400000, w: 604800000 };
+  const match = /^([1-9][0-9]*)([hdw])$/.exec(value);
+  if (!match) throw Error("Expected backup.retention such as 24h, 7d or 4w");
+  const duration = Number(match[1]) * units[match[2] as keyof typeof units];
+  if (!Number.isSafeInteger(duration)) throw Error("Invalid backup.retention");
+  return duration;
+}
+
+export function backupSettings(
+  value: unknown,
+  override?: { url?: string; endpoint?: string; region?: string },
+) {
+  if (value === undefined && !override) return;
+  if (
+    value !== undefined &&
+    (!value || typeof value !== "object" || Array.isArray(value))
+  )
+    throw Error("Expected a backup table");
+  const table = (value ?? {}) as Record<string, unknown>;
+  for (const key of Object.keys(table))
+    if (
+      ![
+        "url",
+        "endpoint",
+        "region",
+        "interval",
+        "snapshot-interval",
+        "compression",
+        "retention",
+        "enabled",
+      ].includes(key)
+    )
+      throw Error("Unknown backup key: " + key);
+  const url = text("backup.url", override?.url ?? table.url);
+  if (
+    !url ||
+    !/^s3:\/\/[a-z0-9][a-z0-9.-]*\/[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*\/?$/.test(
+      url,
+    ) ||
+    /\/\.{1,2}(?:\/|$)/.test(url)
+  )
+    throw Error("Expected backup.url = s3://BUCKET/PREFIX");
+  const endpoint = text(
+    "backup.endpoint",
+    override?.endpoint ?? table.endpoint,
+  );
+  if (endpoint) {
+    const parsed = URL.parse(endpoint);
+    if (
+      !parsed ||
+      !["https:", "http:"].includes(parsed.protocol) ||
+      parsed.username ||
+      parsed.password ||
+      parsed.pathname !== "/" ||
+      parsed.search ||
+      parsed.hash
+    )
+      throw Error("Invalid backup.endpoint");
+  }
+  const interval = quantity("backup.interval", undefined, table.interval) ?? 30;
+  if (!interval || interval > 2147483)
+    throw Error("Invalid backup.interval in seconds");
+  const snapshots =
+    quantity(
+      "backup.snapshot-interval",
+      undefined,
+      table["snapshot-interval"],
+    ) ?? 86400;
+  if (!snapshots) throw Error("Invalid backup.snapshot-interval in seconds");
+  const compression = table.compression ?? "zstd";
+  if (compression !== "zstd" && compression !== "none")
+    throw Error("Expected backup.compression = zstd or none");
+  const retention = text("backup.retention", table.retention);
+  if (retention !== undefined) retentionMs(retention);
+  return {
+    compression: compression as "zstd" | "none",
+    retention,
+    "snapshot-interval": snapshots,
+    url: url.replace(/[/]$/, ""),
+    endpoint,
+    region: text("backup.region", override?.region ?? table.region),
+    interval,
+    enabled: flag(table.enabled ?? true),
+  };
+}
+
+export function parseSettings(
   output: string,
   file: Record<string, unknown>,
   values: Arguments["values"],
@@ -196,6 +284,7 @@ function parseSettings(
     rps: quantity("rps", values.rps, file.rps),
     delay: quantity("delay", values.delay, file.delay) ?? 0,
     overwrite: flag(values.overwrite ?? file.overwrite ?? false),
+    backup: backupSettings(file.backup),
     monitor: monitorSettings(file, values),
     dryRun,
     persist,
