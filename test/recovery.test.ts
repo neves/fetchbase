@@ -325,3 +325,39 @@ test("an interrupted input stream cannot add more work", async () => {
   });
   expect(db.query("select * from work").all()).toEqual([]);
 });
+
+test("connectivity failures pause only the affected origin for 60 seconds per failed probe", () => {
+  for (const error of [
+    "EHOSTUNREACH",
+    "ENETUNREACH",
+    "ENOTFOUND",
+    "EAI_AGAIN",
+    "ECONNREFUSED",
+  ]) {
+    const p = recovery();
+    const url = "https://example.test/b";
+    expect(p.finish(attempt("GET", error), 100)).toBe(60100);
+    expect(p.available(url)).toBe(60100);
+    expect(p.available("https://other.test/a")).toBe(0);
+    p.finish(attempt("GET", error), 500);
+    expect(p.available(url)).toBe(60100);
+    const failed = attempt("GET", error);
+    p.start(failed.request, 60100);
+    expect(p.available(url)).toBe(Infinity);
+    p.finish(failed, 60200);
+    expect(p.available(url)).toBe(120200);
+    const ok = attempt("GET", 200);
+    p.start(ok.request, 120200);
+    p.finish(ok, 120300);
+    expect(p.available(url)).toBe(0);
+  }
+});
+
+test("request failures stay local and unreachable submissions remain uncertain", () => {
+  const p = recovery();
+  const url = "https://example.test/b";
+  p.finish(attempt("GET", "ECONNRESET"), 0);
+  expect(p.available(url)).toBe(0);
+  expect(p.finish(attempt("POST", "EHOSTUNREACH"), 10)).toBe("uncertain");
+  expect(p.available(url)).toBe(60010);
+});

@@ -1,4 +1,4 @@
-# Fetchbase 0.0.8
+# Fetchbase 0.0.9
 
 This specification covers the CLI and collection configuration.
 
@@ -240,6 +240,8 @@ Follow redirects and rotate through dozens of User-Agent profiles. Look up the p
 
 Use Retry-After, RateLimit-* and X-RateLimit-* headers to slow down before exhausting the quota. On 429 or 503, pause only the affected origin for 60 seconds or the server's requested wait, whichever is longer. Send a single probe, repeat the wait if still blocked and resume concurrency on success.
 
+For EHOSTUNREACH, ENETUNREACH, ENOTFOUND, EAI_AGAIN and ECONNREFUSED, pause the affected origin for 60 seconds. Allow one queued request through as a probe. Wait another 60 seconds after each failed connection and resume concurrency when connectivity returns.
+
 Limit each attempt to 15 seconds. Retry DNS failures, timeouts, connection failures and other 5xx responses every 60 seconds indefinitely. Release the worker while waiting. Schedule new inputs and due retries fairly. Other 4xx responses are definitive, including 403 and 404.
 
 Append one JSON line for every HTTP status of 400 or higher and every network error, including retries. Record timestamp, key, status, duration in ms, attempt number and error message. Persist the latest HTTP response even on error. Without a response, store NULL status and an error message. Retry transient failures on restart.
@@ -410,7 +412,7 @@ WHERE typeof(response_body) = 'text' AND json_valid(response_body);
 
 ## Releases
 
-Current version: `0.0.8`. Increment only the patch until the maintainer explicitly requests a minor release. Roadmap entries do not authorize version bumps.
+Current version: `0.0.9`. Increment only the patch until the maintainer explicitly requests a minor release. Roadmap entries do not authorize version bumps.
 
 Require 100% line, function and branch coverage before distribution builds. Use deterministic tests with local HTTP servers, temporary SQLite databases and simulated clocks.
 

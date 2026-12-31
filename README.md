@@ -29,11 +29,11 @@ With [mise](https://mise.jdx.dev/) activated in your shell, install the
 standalone executable globally from GitHub Releases.
 
 ```sh
-mise use -g github:neves/fetchbase@0.0.8
+mise use -g github:neves/fetchbase@0.0.9
 fetchbase --version
 ```
 
-Use `@latest` instead of `@0.0.8` to select the newest release allowed by
+Use `@latest` instead of `@0.0.9` to select the newest release allowed by
 your mise settings.
 
 ## Install with Homebrew
@@ -67,7 +67,7 @@ bun install --frozen-lockfile
 bun src/main.ts --version
 ```
 
-The last command should print `0.0.8`. To install the command for your user,
+The last command should print `0.0.9`. To install the command for your user,
 pack the local checkout and install the resulting archive.
 
 ```sh
@@ -110,7 +110,11 @@ substitution, so two templates using the same values share keys.
 
 Fetchbase also looks up your public IP using api.ipify.org during real
 collections. Network failures and transient HTTP errors can retry
-indefinitely. Press Ctrl+C once to finish active requests and save progress.
+indefinitely. If DNS resolution fails, a connection is refused, or a host or
+network is unreachable, Fetchbase pauses that origin for 60 seconds. It then
+tries one queued request. Each failed connection attempt starts another
+60-second pause. Other origins can continue. Press Ctrl+C once to finish
+active requests and save progress.
 
 ## Collection settings
 

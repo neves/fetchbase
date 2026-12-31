@@ -1,5 +1,13 @@
 import type { Result } from "./results.ts";
 
+const connectivityErrors = new Set([
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "ECONNREFUSED",
+]);
+
 type Gate = { due: number; spacing: number; probe?: Result["request"] };
 function retryAfter(headers: Headers, now: number) {
   const value = headers.get("retry-after");
@@ -41,6 +49,9 @@ export function recovery() {
     const after = response ? retryAfter(response.headers, now) : 0;
     const spacing = response ? quota(response.headers, now) : 0;
     if (
+      (!response &&
+        connectivityErrors.has(error!) &&
+        (!gate || gate.spacing)) ||
       response?.status === 429 ||
       response?.status === 503 ||
       (probe && (!response || response.status >= 500))
